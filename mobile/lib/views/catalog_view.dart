@@ -5,6 +5,7 @@ import '../models/menu_item.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/catalog_view_model.dart';
 import 'cart_view.dart';
+import 'history_view.dart';
 import 'widgets/cart_bar.dart';
 import 'widgets/menu_card.dart';
 
@@ -42,7 +43,7 @@ class _CatalogViewState extends State<CatalogView> {
             IconButton(
               icon: const Icon(Icons.history),
               tooltip: 'Riwayat',
-              onPressed: () => _open(const _HistoryPlaceholder()),
+              onPressed: () => _open(const HistoryView()),
             ),
             IconButton(
               icon: const Icon(Icons.logout),
@@ -132,18 +133,5 @@ class _CatalogViewState extends State<CatalogView> {
 
   void _open(Widget page) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
-  }
-}
-
-// Stand-in until the history screen exists.
-class _HistoryPlaceholder extends StatelessWidget {
-  const _HistoryPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Riwayat')),
-      body: const Center(child: Text('Riwayat menyusul')),
-    );
   }
 }
