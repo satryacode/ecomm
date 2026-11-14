@@ -51,6 +51,7 @@ class CreateTransactionTest extends TestCase
 
         $response->assertCreated()
             ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.paid_at', null)
             ->assertJsonPath('data.total', 23000)
             ->assertJsonCount(2, 'data.items')
             ->assertJsonPath('data.items.0.menu_item_id', $nasi->id)

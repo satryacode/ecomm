@@ -65,6 +65,8 @@ return [
     |
     */
 
+    // Laravel 12 ships this hardcoded as 'UTC'. This project needs it to read APP_TIMEZONE,
+    // because the daily sales summary depends on local time.
     'timezone' => env('APP_TIMEZONE', 'UTC'),
 
     /*

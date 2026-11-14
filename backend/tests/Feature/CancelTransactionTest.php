@@ -45,6 +45,7 @@ class CancelTransactionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $id)
             ->assertJsonPath('data.status', 'failed')
+            ->assertJsonPath('data.paid_at', null)
             ->assertJsonPath('data.total', 20000)
             ->assertJsonPath('data.items.0.name', 'Nasi Goreng');
 

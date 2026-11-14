@@ -18,6 +18,7 @@ class TransactionResource extends JsonResource
             'id' => $this->id,
             'status' => $this->status,
             'total' => $this->total,
+            'paid_at' => $this->paid_at?->toIso8601String(), // null until the sale is completed
             'items' => $this->items->map(fn ($item) => [
                 'menu_item_id' => $item->menu_item_id,
                 'name' => $item->menuItem->name,

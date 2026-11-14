@@ -3,7 +3,6 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\MenuItemController;
 use App\Http\Controllers\TransactionController;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // Public: no token needed, this is how the app gets one.
@@ -14,10 +13,6 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,
 // Add every route that needs a logged-in cashier inside this group.
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
-
-    Route::get('/user', function (Request $request) {
-        return $request->user();
-    });
 
     Route::get('/menu-items', [MenuItemController::class, 'index']);
     Route::get('/transactions', [TransactionController::class, 'index']);

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\MenuItem;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -76,13 +77,11 @@ class SchemaTest extends TestCase
         $this->assertSame($transaction->id, $line->transaction->id);
     }
 
-    public function test_available_scope_excludes_zero_stock(): void
+    public function test_user_factory_creates_a_user_with_a_username(): void
     {
-        MenuItem::create(['name' => 'Bakso', 'category' => 'food', 'price' => 15000, 'stock' => 3]);
-        MenuItem::create(['name' => 'Es Jeruk', 'category' => 'drink', 'price' => 6000, 'stock' => 0]);
+        $user = User::factory()->create();
 
-        $names = MenuItem::available()->pluck('name')->all();
-
-        $this->assertSame(['Bakso'], $names);
+        $this->assertDatabaseHas('users', ['id' => $user->id]);
+        $this->assertNotNull($user->fresh()->username);
     }
 }

@@ -46,6 +46,19 @@ class TransactionHistoryTest extends TestCase
         return $transaction;
     }
 
+    public function test_each_listed_transaction_carries_its_paid_at(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 10000, '2026-11-12 08:00:00');
+
+        $paidAt = $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->json('data.transactions.0.paid_at');
+
+        $this->assertNotNull($paidAt);
+        $this->assertStringContainsString('2026-11-12T08:00:00', $paidAt);
+    }
+
     public function test_returns_total_income_and_count_for_the_date(): void
     {
         $this->loginAsCashier();
@@ -212,10 +225,21 @@ class TransactionHistoryTest extends TestCase
         $this->getJson('/api/transactions?date=2026-11-12')->assertUnauthorized();
     }
 
+    public function test_app_timezone_is_asia_jakarta(): void
+    {
+        // Protects the daily sales summary: with a 'UTC' app timezone, the default
+        // date (now()) and every paid_at the app writes would be 7 hours off, so
+        // sales after 17:00 WIB would land on the next day.
+        $this->assertSame('Asia/Jakarta', config('app.timezone'));
+        $this->assertSame('Asia/Jakarta', now()->timezone->getName());
+    }
+
     public function test_transaction_paid_late_at_night_wib_counts_on_that_local_date(): void
     {
-        // paid_at 2026-11-12 23:30 Asia/Jakarta == 2026-11-12 16:30 UTC
-        // must appear under date=2026-11-12, not 2026-11-13
+        // Pins that the day filter compares local wall-clock values and performs
+        // no conversion: 23:30 on 2026-11-12 stays on 2026-11-12. It does NOT test
+        // the app timezone (the fixture and the filter are both local strings, so
+        // it passes under UTC too); test_app_timezone_is_asia_jakarta guards that.
         $this->loginAsCashier();
         $late = $this->makeTransaction('paid', 18000, '2026-11-12 23:30:00');
 
@@ -234,8 +258,8 @@ class TransactionHistoryTest extends TestCase
 
     public function test_transaction_paid_just_after_midnight_wib_counts_on_the_new_local_date(): void
     {
-        // Mirror case: 2026-11-13 00:30 Asia/Jakarta == 2026-11-12 17:30 UTC.
-        // A shift backward would wrongly put it on 2026-11-12.
+        // Mirror case: 00:30 on 2026-11-13 stays on 2026-11-13. Same limit as above:
+        // this pins the filter's lack of conversion, not the app timezone.
         $this->loginAsCashier();
         $early = $this->makeTransaction('paid', 22000, '2026-11-13 00:30:00');
 

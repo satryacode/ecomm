@@ -87,25 +87,28 @@ class TransactionController extends Controller
         // in the request body is never read, so the app cannot set its own price.
         // This is the project's headline example of a rule living in the backend.
         //
+        $lines = [];
+        $total = 0;
+        foreach ($quantities as $id => $quantity) {
+            $price = $menuItems[$id]->price;
+            $subtotal = $price * $quantity;
+
+            $lines[] = [
+                'menu_item_id' => $id,
+                'quantity' => $quantity,
+                'price' => $price,
+                'subtotal' => $subtotal,
+            ];
+            $total += $subtotal;
+        }
+
         // DB::transaction makes the header and all its lines succeed or fail together.
-        $transaction = DB::transaction(function () use ($quantities, $menuItems) {
-            $transaction = Transaction::create(['total' => 0]);
-            $total = 0;
+        $transaction = DB::transaction(function () use ($lines, $total) {
+            $transaction = Transaction::create(['total' => $total]);
 
-            foreach ($quantities as $id => $quantity) {
-                $price = $menuItems[$id]->price;
-                $subtotal = $price * $quantity;
-
-                $transaction->items()->create([
-                    'menu_item_id' => $id,
-                    'quantity' => $quantity,
-                    'price' => $price,
-                    'subtotal' => $subtotal,
-                ]);
-                $total += $subtotal;
+            foreach ($lines as $line) {
+                $transaction->items()->create($line);
             }
-
-            $transaction->update(['total' => $total]);
 
             return $transaction;
         });
@@ -164,6 +167,13 @@ class TransactionController extends Controller
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+
+            // Should never happen: menu items cannot be deleted while a line points
+            // at them. If one were missing, its stock would silently go untaken, so
+            // fail loudly and roll everything back instead.
+            if ($menuItems->count() !== $quantities->count()) {
+                throw new RuntimeException("A menu item is missing for transaction {$locked->id}.");
+            }
 
             // Check EVERY item before changing anything, so the cashier hears
             // about all the problems at once.

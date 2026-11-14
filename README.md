@@ -46,7 +46,7 @@ Semua perintah dari langkah 3 ke bawah dijalankan dari dalam folder `backend/`. 
 
 Tests run against the MySQL database `ecomm_test` (see `backend/phpunit.xml`), not SQLite, so column types and timezone behaviour match the real app.
 
-The app timezone is `Asia/Jakarta` (`APP_TIMEZONE` in `.env`); daily sales totals depend on it.
+The app timezone is `Asia/Jakarta` (`APP_TIMEZONE` in `.env`); daily sales totals depend on it. Laravel 12 ships `config/app.php` with the timezone hardcoded as `'UTC'`; this project changed it to read `APP_TIMEZONE`, so keep that edit if you republish config or upgrade Laravel.
 
 ## Akun kasir dan data contoh
 
@@ -217,9 +217,22 @@ Completing a transaction that is already paid is a 409 conflict, and stock is no
 {"message":"Transaksi ini sudah selesai dibayar."}
 ```
 
+If stock has dropped since the order was created, the re-check at completion fails with a 409 that names every short item and its real stock, so the app can show a readable dialog. Nothing is changed: no stock is deducted and the transaction stays `pending`. This body is taken from the test suite (`CompleteTransactionTest`), not from a live capture:
+
+```json
+// 409 Conflict
+{"message":"Stok tidak cukup untuk Nasi Goreng dan Es Teh Manis. Pembayaran belum bisa diselesaikan.",
+ "items":[
+  {"name":"Nasi Goreng","requested":2,"available":1},
+  {"name":"Es Teh Manis","requested":3,"available":0}
+]}
+```
+
 ### POST /transactions/{id}/cancel
 
 Token required, no body. Marks a pending transaction `failed`. Stock was never deducted for a pending transaction, so cancelling leaves stock exactly as it was (verified: Nasi Goreng stayed at 13). A cancelled transaction does not appear in history.
+
+Cancelling a transaction that is not pending is a 409 and changes nothing. The message depends on its state (taken from `CancelTransactionTest`, not a live capture): `{"message":"Transaksi ini sudah selesai dibayar."}` if it is already paid, `{"message":"Transaksi ini sudah dibatalkan."}` if it is already cancelled.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/transactions/9/cancel \
@@ -235,7 +248,7 @@ curl -X POST http://127.0.0.1:8000/api/transactions/9/cancel \
 
 ### GET /transactions?date=YYYY-MM-DD
 
-Token required. Returns the **paid** transactions whose payment time falls on that local (Asia/Jakarta) day, newest first, with `total_income` (sum of their totals) and `transaction_count`. Pending and cancelled transactions are left out. The list is shortened here. Transaction objects in every response (create, complete, cancel and history) carry `id`, `status`, `total` and `items` only: there is no `paid_at` field.
+Token required. Returns the **paid** transactions whose payment time falls on that local (Asia/Jakarta) day, newest first, with `total_income` (sum of their totals) and `transaction_count`. Pending and cancelled transactions are left out. The list is shortened here. Transaction objects in every response (create, complete, cancel and history) carry `id`, `status`, `total`, `items` and `paid_at`. `paid_at` is an ISO 8601 timestamp, and `null` until the sale is completed (so always `null` for pending and cancelled transactions). The examples above and below were captured before this field existed and do not show it.
 
 ```bash
 curl "http://127.0.0.1:8000/api/transactions?date=2026-11-14" \

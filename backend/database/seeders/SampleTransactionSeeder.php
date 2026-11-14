@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\MenuItem;
 use App\Models\Transaction;
-use App\Models\TransactionItem;
 use Illuminate\Database\Seeder;
 
 class SampleTransactionSeeder extends Seeder
@@ -35,7 +34,7 @@ class SampleTransactionSeeder extends Seeder
             $paidAt = now()->subDays($daysAgo)->setTime($hour, 0);
 
             $transaction = Transaction::create([
-                'status' => 'paid',
+                'status' => Transaction::STATUS_PAID,
                 'total' => 0, // filled in below, once the items are known
                 'paid_at' => $paidAt,
             ]);
@@ -48,8 +47,7 @@ class SampleTransactionSeeder extends Seeder
                 $menuItem = MenuItem::where('name', $name)->firstOrFail();
                 $subtotal = $menuItem->price * $quantity;
 
-                TransactionItem::create([
-                    'transaction_id' => $transaction->id,
+                $transaction->items()->create([
                     'menu_item_id' => $menuItem->id,
                     'quantity' => $quantity,
                     'price' => $menuItem->price, // price at purchase time

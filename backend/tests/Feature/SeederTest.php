@@ -6,6 +6,7 @@ use App\Models\MenuItem;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class SeederTest extends TestCase
@@ -27,6 +28,7 @@ class SeederTest extends TestCase
 
         $this->assertSame(1, User::count());
         $this->assertSame('kasir', User::first()->username);
+        $this->assertTrue(Hash::check('kasir123', User::first()->password));
     }
 
     public function test_seeds_paid_transactions_dated_today_and_earlier(): void
