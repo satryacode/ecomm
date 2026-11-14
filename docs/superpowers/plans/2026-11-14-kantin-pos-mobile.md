@@ -725,6 +725,7 @@ class PaymentViewModel extends ChangeNotifier {
   Transaction transaction;          // replaced by the server's answer on success
   bool get isSubmitting;
   String? get errorMessage;
+  bool get errorIsStockConflict;    // true only when the server answered 409
   Future<bool> complete();          // true when the sale is now paid
   Future<bool> cancel();            // true when the sale is now failed
   void clearError();
@@ -794,6 +795,11 @@ one `isSubmitting` flag guards both buttons, because they sit side by side.
 test('an unreachable server during complete leaves the sale pending with a readable message', () async { ... });
 ```
 
+```dart
+test('a connection failure is not reported as a stock conflict', () async { ... });
+```
+the mock throws `http.ClientException`; asserts `complete()` returned false, `errorMessage` is the connection sentence naming `config.dart`, and **`errorIsStockConflict` is false**. Then run the 409 case and assert it is true. Without this the payment screen tells a cashier whose server is simply switched off that the kitchen has run out of food — a dialog that lies, in material students are meant to copy.
+
 - [ ] **Step 4: Run it and watch it fail**
 
 Run: `/c/src/flutter/bin/flutter test test/payment_view_model_test.dart`
@@ -811,7 +817,13 @@ Layout, per spec §6.4: `AppBar` title `Pembayaran`, with **`automaticallyImplyL
 
 Wrap the whole screen in a `PopScope(canPop: false)`, so the browser or Android back gesture cannot walk away from a pending sale.
 
-`Selesai`: on true, call `context.read<CatalogViewModel>().finishSale()` and `Navigator.pop()` back to the catalogue, then show a `SnackBar` reading `Transaksi selesai.` On false, `showDialog` with the title `Stok tidak cukup`, the `errorMessage` as content and one `Tutup` button — and refresh the catalogue with `context.read<CatalogViewModel>().loadMenuItems()`, so the grid and the cart both come back in line with the server. Stay on the payment screen; the cashier can still press Batal.
+`Selesai`: on true, call `context.read<CatalogViewModel>().finishSale()` and `Navigator.pop()` back to the catalogue, then show a `SnackBar` reading `Transaksi selesai.`
+
+On false, `showDialog` with the `errorMessage` as content and one `Tutup` button, and **title the dialog from `errorIsStockConflict`**: `Stok tidak cukup` when it is true, `Transaksi belum selesai` otherwise. A failed `complete()` is not always a stock problem — the server may be switched off, or the request throttled — and titling a connection error `Stok tidak cukup` tells the cashier the kitchen ran out of food when it did not.
+
+Also **only when `errorIsStockConflict` is true**, refresh the catalogue with `context.read<CatalogViewModel>().loadMenuItems()`: a 409 is the one case where the app knows its stock numbers are stale. There is nothing to re-fetch from a server that is not answering.
+
+Either way, stay on the payment screen; the transaction is still `pending` and the cashier can still press Batal.
 
 `Batal`: on true, clear the cart via `finishSale()` and pop, with a `SnackBar` reading `Transaksi dibatalkan.` On false, a `SnackBar` carrying the message.
 
