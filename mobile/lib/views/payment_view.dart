@@ -99,6 +99,13 @@ class _PaymentViewState extends State<PaymentView> {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
+    // Display-level guard, the same job the disabled buttons do. A press that
+    // lands before the disable renders would otherwise move the spinner onto
+    // the other button while the first request is still running. The view
+    // model's own guard is what actually stops a second request reaching the
+    // server; this only keeps the screen honest about which one is busy.
+    if (payment.isSubmitting) return;
+
     setState(() => _completing = true);
     final paid = await payment.complete();
     if (!context.mounted) return;
@@ -110,8 +117,10 @@ class _PaymentViewState extends State<PaymentView> {
       return;
     }
 
-    // The sale is still pending, so stay here: the cashier can retry or
-    // No message means the press was refused as a double press: nothing to show.
+    // The sale is still pending, so stay on this screen: Batal is the only
+    // other way out, and it must remain available.
+    // A null message means the press was refused as a double press, so there
+    // is nothing to tell the cashier.
     final message = payment.errorMessage;
     if (message == null) return;
 
@@ -137,6 +146,8 @@ class _PaymentViewState extends State<PaymentView> {
     final catalog = context.read<CatalogViewModel>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+
+    if (payment.isSubmitting) return;
 
     setState(() => _completing = false);
     final cancelled = await payment.cancel();
