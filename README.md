@@ -2,37 +2,37 @@
 
 Teaching project: a school canteen point-of-sale. A Flutter app (`mobile/`) talks to a Laravel 12 JSON API (`backend/`) backed by MySQL.
 
-## Backend setup (Windows + XAMPP)
+## Backend setup (Windows + XAMPP, Git Bash)
+
+**Use XAMPP's PHP, not the PHP on your PATH.** The `php` on your PATH may be a different version without the `openssl` extension, and Composer will fail on it. Every command below spells out the full XAMPP path on purpose: never replace it with bare `php`.
 
 1. Start **Apache** and **MySQL** in the XAMPP Control Panel.
-2. Create two databases (the second is used only by the automated tests):
+2. Create two databases (`ecomm_test` is used only by the automated tests):
    ```bash
-   C:\xampp\mysql\bin\mysql.exe -u root -e "CREATE DATABASE ecomm; CREATE DATABASE ecomm_test;"
+   "C:/xampp/mysql/bin/mysql.exe" -u root -e "CREATE DATABASE ecomm; CREATE DATABASE ecomm_test;"
    ```
-3. **Use XAMPP's PHP, not the PHP on your PATH.** The PATH `php` may be a different version without the `openssl` extension, and Composer will fail on it. Always call:
-   ```bash
-   C:\xampp\php\php.exe
-   ```
-   Examples below use `php` as shorthand for that full path. Composer is run the same way: `C:\xampp\php\php.exe <path-to>/composer.phar ...`
-4. Install dependencies and configure:
+3. Install dependencies and configure (defaults in `.env.example` match XAMPP: user root, no password, database `ecomm`):
    ```bash
    cd backend
-   php <path-to>/composer.phar install
-   copy .env.example .env      # defaults match XAMPP: root, no password, database "ecomm"
-   php artisan key:generate
+   "C:/xampp/php/php.exe" "C:/Users/53205/bin/composer.phar" install
+   cp .env.example .env
+   "C:/xampp/php/php.exe" artisan key:generate
    ```
-5. Sanctum (API tokens) is already part of the project, so `php artisan install:api` is **not** needed on a fresh clone. It was run once when the project was created.
-6. Create the tables and sample data:
+4. Sanctum (API tokens) is already part of the project, so `artisan install:api` is **not** needed on a fresh clone.
+5. Create the tables and sample data:
    ```bash
-   php artisan migrate
-   php artisan db:seed
+   "C:/xampp/php/php.exe" artisan migrate
+   "C:/xampp/php/php.exe" artisan db:seed
    ```
-7. Start the API: `php artisan serve` (serves on http://127.0.0.1:8000).
+6. Start the API (serves on http://127.0.0.1:8000):
+   ```bash
+   "C:/xampp/php/php.exe" artisan serve
+   ```
 
 ## Tests
 
 ```bash
-php artisan test
+"C:/xampp/php/php.exe" artisan test
 ```
 
 Tests run against the MySQL database `ecomm_test` (see `backend/phpunit.xml`), not SQLite, so column types and timezone behaviour match the real app.
