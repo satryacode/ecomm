@@ -164,7 +164,31 @@ class ApiService {
       );
     }
 
-    // 5. Validation errors: show every sentence under "errors". The
+    // 5-7. Messages Laravel generates itself are in English, and messages
+    //    this project's own controllers generate are in Indonesian. The
+    //    status code is what tells them apart, so these three statuses get
+    //    our own sentence and the server's "message" is never read.
+    if (code == 429) {
+      throw ApiException(
+        'Terlalu banyak percobaan. Tunggu satu menit, lalu coba lagi.',
+        statusCode: code,
+      );
+    }
+    if (code == 404) {
+      throw ApiException(
+        'Data yang diminta tidak ada di server.',
+        statusCode: code,
+      );
+    }
+    if (code >= 500) {
+      throw ApiException(
+        'Server sedang bermasalah (HTTP $code). '
+        'Cek terminal php artisan serve untuk detailnya.',
+        statusCode: code,
+      );
+    }
+
+    // 8. Validation errors: show every sentence under "errors". The
     //    top-level "message" is never used here, because Laravel adds an
     //    English "(and N more errors)" suffix to it.
     if (decoded is Map && decoded['errors'] is Map) {
@@ -177,12 +201,12 @@ class ApiService {
       throw ApiException(sentences.join('\n'), statusCode: code);
     }
 
-    // 6. Any other error that carries its own sentence (for example 409).
+    // 9. Any other error that carries its own sentence (for example 409).
     if (decoded is Map && decoded['message'] is String) {
       throw ApiException(decoded['message'] as String, statusCode: code);
     }
 
-    // 7. Nothing useful in the body.
+    // 10. Nothing useful in the body.
     throw ApiException(
       'Terjadi kesalahan di server (HTTP $code).',
       statusCode: code,

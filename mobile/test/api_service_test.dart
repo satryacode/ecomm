@@ -87,7 +87,11 @@ void main() {
     }));
     service.token = '1|abcdef';
 
-    final error = await _catchApiException(() => service.createTransaction([]));
+    const noodle = MenuItem(
+        id: 3, name: 'Mie Ayam', category: 'food', price: 12000, stock: 2);
+
+    final error = await _catchApiException(
+        () => service.createTransaction([CartLine(menuItem: noodle, quantity: 3)]));
 
     expect(error.message, contains('Stok Mie Ayam tidak cukup: diminta 3, sisa 2.'));
     expect(error.message, contains('Stok Es Jeruk tidak cukup: diminta 5, sisa 1.'));
@@ -96,7 +100,7 @@ void main() {
   test('a 409 on complete surfaces the server sentence and the status code', () async {
     final service = ApiService(client: MockClient((request) async {
       return http.Response(
-        '{"message":"Stok Mie Ayam tidak cukup. Pembayaran belum bisa diselesaikan.",'
+        '{"message":"Stok tidak cukup untuk Mie Ayam. Pembayaran belum bisa diselesaikan.",'
         '"items":[{"name":"Mie Ayam","requested":3,"available":2}]}',
         409,
         headers: _jsonHeaders,
@@ -107,8 +111,57 @@ void main() {
     final error = await _catchApiException(() => service.completeTransaction(8));
 
     expect(error.message,
-        'Stok Mie Ayam tidak cukup. Pembayaran belum bisa diselesaikan.');
+        'Stok tidak cukup untuk Mie Ayam. Pembayaran belum bisa diselesaikan.');
     expect(error.statusCode, 409);
+  });
+
+  test('a 429 from the login throttle is said in Indonesian', () async {
+    final service = ApiService(client: MockClient((request) async {
+      return http.Response('{"message":"Too Many Attempts."}', 429,
+          headers: _jsonHeaders);
+    }));
+
+    final error = await _catchApiException(
+        () => service.login(username: 'kasir', password: 'salah'));
+
+    expect(error.message,
+        'Terlalu banyak percobaan. Tunggu satu menit, lalu coba lagi.');
+    expect(error.message, isNot(contains('Too Many')));
+    expect(error.message, isNot(contains('Attempts')));
+  });
+
+  test("a 404 does not show Laravel's model-not-found text", () async {
+    final service = ApiService(client: MockClient((request) async {
+      return http.Response(
+          '{"message":"No query results for model [App\\\\Models\\\\Transaction] 999."}',
+          404,
+          headers: _jsonHeaders);
+    }));
+    service.token = '1|abcdef';
+
+    final error = await _catchApiException(() => service.completeTransaction(999));
+
+    expect(error.message, isNot(contains('App\\Models')));
+    expect(error.message, isNot(contains('query results')));
+  });
+
+  test('a 500 points the student at the server log instead of dumping it', () async {
+    final service = ApiService(client: MockClient((request) async {
+      return http.Response(
+          '{"message":"Stock update refused for menu item 3.",'
+          '"exception":"RuntimeException",'
+          '"file":"/app/Http/Controllers/TransactionController.php","line":180}',
+          500,
+          headers: _jsonHeaders);
+    }));
+    service.token = '1|abcdef';
+
+    final error = await _catchApiException(() => service.completeTransaction(8));
+
+    expect(error.message, contains('artisan serve'));
+    expect(error.message, contains('500'));
+    expect(error.message, isNot(contains('RuntimeException')));
+    expect(error.message, isNot(contains('.php')));
   });
 
   test('an unreachable server becomes a sentence naming lib/config.dart', () async {
