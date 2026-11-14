@@ -14,7 +14,8 @@ class CartBar extends StatelessWidget {
   final int itemCount;
   final int total;
 
-  /// Null makes the bar inert, which is how an empty cart is shown.
+  /// Called when the bar is tapped. The bar ignores taps while the cart is
+  /// empty (itemCount == 0), and a null onTap makes it inert too.
   final VoidCallback? onTap;
 
   @override

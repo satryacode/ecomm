@@ -68,6 +68,7 @@ class CatalogViewModel extends ChangeNotifier {
         if (fresh.id == line.menuItem.id) {
           line.menuItem = fresh;
           if (line.quantity > fresh.stock) line.quantity = fresh.stock;
+          break;
         }
       }
     }

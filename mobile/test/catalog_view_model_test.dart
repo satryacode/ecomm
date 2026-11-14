@@ -146,6 +146,8 @@ void main() {
     expect(catalog.cart.length, 1);
     expect(catalog.cart.first.menuItem.name, 'Nasi Goreng');
     expect(catalog.cart.first.quantity, 2);
+    // The line must follow the fresh stock, or increase would cap too high.
+    expect(catalog.cart.first.menuItem.stock, 2);
     expect(catalog.cartTotal, 20000);
   });
 

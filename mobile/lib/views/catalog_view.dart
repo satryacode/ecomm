@@ -36,7 +36,7 @@ class _CatalogViewState extends State<CatalogView> {
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Muat ulang',
-              onPressed: catalog.isLoading ? null : catalog.loadMenuItems,
+              onPressed: catalog.isLoading ? null : _refresh,
             ),
             IconButton(
               icon: const Icon(Icons.history),
@@ -109,10 +109,24 @@ class _CatalogViewState extends State<CatalogView> {
         return MenuCard(
           item: item,
           quantityInCart: catalog.quantityOf(item),
-          onTap: item.isSoldOut ? null : () => catalog.addToCart(item),
+          onTap: () => catalog.addToCart(item),
         );
       },
     );
+  }
+
+  /// A failed refresh with items on screen keeps the grid and says so in a
+  /// SnackBar. With an empty list, _buildBody shows the message instead.
+  Future<void> _refresh() async {
+    final catalog = context.read<CatalogViewModel>();
+    await catalog.loadMenuItems();
+
+    final hasItems = catalog.foods.isNotEmpty || catalog.drinks.isNotEmpty;
+    if (mounted && catalog.errorMessage != null && hasItems) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(catalog.errorMessage!)),
+      );
+    }
   }
 
   void _open(Widget page) {
