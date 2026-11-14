@@ -11,6 +11,9 @@ Teaching project: a school canteen point-of-sale. A Flutter app (`mobile/`) talk
    ```bash
    "C:/xampp/mysql/bin/mysql.exe" -u root -e "CREATE DATABASE ecomm; CREATE DATABASE ecomm_test;"
    ```
+
+Semua perintah dari langkah 3 ke bawah dijalankan dari dalam folder `backend/`. Kalau kamu buka terminal baru, `cd` ke sana dulu.
+
 3. Download Composer into `backend/` and install dependencies. This runs Composer under XAMPP's PHP, so it needs no global install and cannot pick the wrong PHP. (If you already have a working `composer` on your PATH that runs on a PHP with openssl, you can use `composer install` instead.)
    ```bash
    cd backend
@@ -21,27 +24,23 @@ Teaching project: a school canteen point-of-sale. A Flutter app (`mobile/`) talk
    ```
 4. Configure the environment (defaults in `.env.example` match XAMPP: user root, no password, database `ecomm`):
    ```bash
-   cd backend
    cp .env.example .env
    "C:/xampp/php/php.exe" artisan key:generate
    ```
 5. Sanctum (API tokens) is already part of the project, so `artisan install:api` is **not** needed on a fresh clone.
 6. Create the tables and sample data:
    ```bash
-   cd backend
    "C:/xampp/php/php.exe" artisan migrate
    "C:/xampp/php/php.exe" artisan db:seed
    ```
 7. Start the API (serves on http://127.0.0.1:8000):
    ```bash
-   cd backend
    "C:/xampp/php/php.exe" artisan serve
    ```
 
 ## Tests
 
 ```bash
-cd backend
 "C:/xampp/php/php.exe" artisan test
 ```
 
