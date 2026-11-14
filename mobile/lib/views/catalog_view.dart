@@ -20,7 +20,21 @@ class _CatalogViewState extends State<CatalogView> {
   @override
   void initState() {
     super.initState();
-    context.read<CatalogViewModel>().loadMenuItems();
+
+    // initState runs while Flutter is still building the widget tree, and
+    // loadMenuItems() calls notifyListeners() straight away to show the
+    // spinner. Calling it here directly makes provider mark its widget dirty
+    // mid-build, which Flutter reports as "setState() or markNeedsBuild()
+    // called during build". Waiting for the frame to finish is the fix: by
+    // then the tree is mounted and a rebuild is allowed.
+    //
+    // HistoryView does not need this because it creates its own view model in
+    // build() and calls load() in the provider's `create`, where nothing is
+    // listening yet. This view model is created in main.dart, above
+    // MaterialApp, so it already has listeners by the time this screen opens.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<CatalogViewModel>().loadMenuItems();
+    });
   }
 
   @override
