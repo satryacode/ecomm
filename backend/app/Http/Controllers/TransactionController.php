@@ -188,6 +188,31 @@ class TransactionController extends Controller
         return (new TransactionResource($transaction))->response();
     }
 
+    /**
+     * POST /api/transactions/{transaction}/cancel (needs a token)
+     *
+     * The student did not pay and the cashier pressed Batal. The transaction is
+     * marked "failed" and KEPT, never deleted: the owner wants the trace, for
+     * example to track down a discrepancy in the day's cash. Stock never moved
+     * (it only moves in complete()), so there is nothing to give back. paid_at
+     * stays empty because no payment happened.
+     */
+    public function cancel(Transaction $transaction): JsonResponse
+    {
+        // Only a pending transaction can be cancelled. This stops the cashier from
+        // un-selling a paid sale, and a double tap on Batal.
+        if ($transaction->status !== Transaction::STATUS_PENDING) {
+            return $this->notPendingResponse($transaction);
+        }
+
+        // One row changes, so no DB::transaction is needed here.
+        $transaction->update(['status' => Transaction::STATUS_FAILED]);
+
+        $transaction->load('items.menuItem');
+
+        return (new TransactionResource($transaction))->response();
+    }
+
     /** The 409 for a transaction that is not pending: already paid, or cancelled. */
     private function notPendingResponse(Transaction $transaction): JsonResponse
     {
