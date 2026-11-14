@@ -7,8 +7,10 @@ use App\Http\Resources\TransactionResource;
 use App\Models\MenuItem;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class TransactionController extends Controller
 {
@@ -78,5 +80,109 @@ class TransactionController extends Controller
         return (new TransactionResource($transaction))
             ->response()
             ->setStatusCode(201);
+    }
+
+    /**
+     * POST /api/transactions/{transaction}/complete (needs a token)
+     *
+     * The cashier watched the student pay and pressed Selesai. There is no
+     * payment gateway, so this press is the only proof of payment. It turns
+     * "pending" into "paid" and takes the stock down.
+     */
+    public function complete(Transaction $transaction): JsonResponse
+    {
+        // Step 1: only a pending transaction can be completed. This also stops a
+        // double tap on Selesai from taking the stock down twice.
+        if ($transaction->status !== Transaction::STATUS_PENDING) {
+            return $this->notPendingResponse($transaction);
+        }
+
+        // Step 2: the check that must hold. The stock check in store() was only
+        // advisory: stock may have changed since the QR code was shown. So we
+        // check again, inside a database transaction, with the rows locked. While
+        // we hold the lock nobody else can change these rows, so the numbers we
+        // read are the numbers we decrement.
+        $problems = DB::transaction(function () use ($transaction) {
+            // Lock the transaction row and re-read its status. Two requests can
+            // both pass Step 1; the second one waits here, then sees "paid".
+            $locked = Transaction::lockForUpdate()->find($transaction->id);
+            if ($locked->status !== Transaction::STATUS_PENDING) {
+                return $locked;
+            }
+
+            $quantities = $locked->items()->pluck('quantity', 'menu_item_id');
+
+            // Lock the menu items in id order so two requests cannot wait on
+            // each other in a circle (a deadlock).
+            $menuItems = MenuItem::whereIn('id', $quantities->keys())
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            // Check EVERY item before changing anything, so the cashier hears
+            // about all the problems at once.
+            $problems = [];
+            foreach ($menuItems as $menuItem) {
+                $requested = $quantities[$menuItem->id];
+                if ($requested > $menuItem->stock) {
+                    $problems[] = [
+                        'name' => $menuItem->name,
+                        'requested' => $requested,
+                        'available' => $menuItem->stock,
+                    ];
+                }
+            }
+            if ($problems) {
+                return $problems; // nothing was written, so nothing to undo
+            }
+
+            // All items are available: take the stock down. The "stock >= qty"
+            // condition makes each UPDATE refuse to go below zero even if
+            // something above is wrong. Zero rows changed means it refused;
+            // throwing rolls back every decrement made so far.
+            foreach ($menuItems as $menuItem) {
+                $requested = $quantities[$menuItem->id];
+                $changed = MenuItem::where('id', $menuItem->id)
+                    ->where('stock', '>=', $requested)
+                    ->decrement('stock', $requested);
+                if ($changed !== 1) {
+                    throw new RuntimeException("Stock update refused for menu item {$menuItem->id}.");
+                }
+            }
+
+            $locked->update([
+                'status' => Transaction::STATUS_PAID,
+                'paid_at' => now(),
+            ]);
+
+            return null;
+        });
+
+        // Step 3: report what happened. Nothing is partly done: either every
+        // item was decremented and the transaction is paid, or nothing changed.
+        if ($problems instanceof Transaction) {
+            return $this->notPendingResponse($problems);
+        }
+
+        if ($problems) {
+            return response()->json([
+                'message' => 'Stok tidak cukup untuk '.Arr::join(array_column($problems, 'name'), ', ', ' dan ').'. Pembayaran belum bisa diselesaikan.',
+                'items' => $problems,
+            ], 409);
+        }
+
+        $transaction->refresh()->load('items.menuItem');
+
+        return (new TransactionResource($transaction))->response();
+    }
+
+    /** The 409 for a transaction that is not pending: already paid, or cancelled. */
+    private function notPendingResponse(Transaction $transaction): JsonResponse
+    {
+        $message = $transaction->status === Transaction::STATUS_PAID
+            ? 'Transaksi ini sudah selesai dibayar.'
+            : 'Transaksi ini sudah dibatalkan.';
+
+        return response()->json(['message' => $message], 409);
     }
 }
