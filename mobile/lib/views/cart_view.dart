@@ -120,7 +120,9 @@ class _PayBar extends StatelessWidget {
     if (!context.mounted) return;
 
     if (transaction == null) {
-      messenger.showSnackBar(SnackBar(content: Text(catalog.errorMessage!)));
+      // No message means checkout was refused as a double press: nothing to show.
+      final message = catalog.errorMessage;
+      if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
       return;
     }
 

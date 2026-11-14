@@ -170,13 +170,32 @@ void main() {
 
     expect(await offline.complete(), isFalse);
     expect(offline.errorMessage, contains('config.dart'));
-    expect(offline.errorIsStockConflict, isFalse);
+    expect(offline.errorStatusCode, isNull);
 
     final conflict = _viewModel((request) async {
       return http.Response(_conflictBody, 409, headers: _jsonHeaders);
     });
 
     expect(await conflict.complete(), isFalse);
-    expect(conflict.errorIsStockConflict, isTrue);
+    expect(conflict.errorStatusCode, 409);
+  });
+
+  test('a second attempt clears the previous failure on the same screen',
+      () async {
+    var answerWithConflict = true;
+    final payment = _viewModel((request) async {
+      if (answerWithConflict) {
+        return http.Response(_conflictBody, 409, headers: _jsonHeaders);
+      }
+      throw http.ClientException('connection refused');
+    });
+
+    expect(await payment.complete(), isFalse);
+    expect(payment.errorStatusCode, 409);
+
+    answerWithConflict = false;
+    expect(await payment.complete(), isFalse);
+    expect(payment.errorStatusCode, isNull);
+    expect(payment.errorMessage, contains('config.dart'));
   });
 }

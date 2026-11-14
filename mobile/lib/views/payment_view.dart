@@ -111,14 +111,17 @@ class _PaymentViewState extends State<PaymentView> {
     }
 
     // The sale is still pending, so stay here: the cashier can retry or
-    // press Batal. Only a 409 means our stock numbers are stale.
-    final stockConflict = payment.errorIsStockConflict;
-    if (stockConflict) catalog.loadMenuItems();
+    // No message means the press was refused as a double press: nothing to show.
+    final message = payment.errorMessage;
+    if (message == null) return;
+
+    // Both of the server's 409s mean the stock on screen may be stale.
+    if (payment.errorStatusCode == 409) catalog.loadMenuItems();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(stockConflict ? 'Stok tidak cukup' : 'Transaksi belum selesai'),
-        content: Text(payment.errorMessage!),
+        title: const Text('Transaksi belum selesai'),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
@@ -146,7 +149,8 @@ class _PaymentViewState extends State<PaymentView> {
       return;
     }
 
-    messenger.showSnackBar(SnackBar(content: Text(payment.errorMessage!)));
+    final message = payment.errorMessage;
+    if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
