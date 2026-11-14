@@ -110,13 +110,14 @@ class _PaymentViewState extends State<PaymentView> {
       return;
     }
 
-    // Stock was short (or the server was unreachable). The sale is still
-    // pending, so stay here: the cashier can retry or press Batal.
-    catalog.loadMenuItems();
+    // The sale is still pending, so stay here: the cashier can retry or
+    // press Batal. Only a 409 means our stock numbers are stale.
+    final stockConflict = payment.errorIsStockConflict;
+    if (stockConflict) catalog.loadMenuItems();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Stok tidak cukup'),
+        title: Text(stockConflict ? 'Stok tidak cukup' : 'Transaksi belum selesai'),
         content: Text(payment.errorMessage!),
         actions: [
           TextButton(

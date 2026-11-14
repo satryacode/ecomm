@@ -125,6 +125,7 @@ void main() {
     });
 
     final complete = payment.complete();
+    // Assert the hit count only after the gate opens: the mock is reached after async turns.
     expect(await payment.cancel(), isFalse);
 
     gate.complete(http.Response(_paidBody, 200, headers: _jsonHeaders));
@@ -160,5 +161,22 @@ void main() {
     expect(payment.errorMessage, isNotNull);
     expect(payment.errorMessage, isNotEmpty);
     expect(payment.isSubmitting, isFalse);
+  });
+
+  test('a connection failure is not reported as a stock conflict', () async {
+    final offline = _viewModel((request) async {
+      throw http.ClientException('connection refused');
+    });
+
+    expect(await offline.complete(), isFalse);
+    expect(offline.errorMessage, contains('config.dart'));
+    expect(offline.errorIsStockConflict, isFalse);
+
+    final conflict = _viewModel((request) async {
+      return http.Response(_conflictBody, 409, headers: _jsonHeaders);
+    });
+
+    expect(await conflict.complete(), isFalse);
+    expect(conflict.errorIsStockConflict, isTrue);
   });
 }

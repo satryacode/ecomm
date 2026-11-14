@@ -17,9 +17,13 @@ class PaymentViewModel extends ChangeNotifier {
   // is in flight the other must be refused too.
   bool _isSubmitting = false;
   String? _errorMessage;
+  bool _errorIsStockConflict = false;
 
   bool get isSubmitting => _isSubmitting;
   String? get errorMessage => _errorMessage;
+
+  /// True only for a 409: the server says stock is short, so our numbers are stale.
+  bool get errorIsStockConflict => _errorIsStockConflict;
 
   /// The customer has paid. True when the sale is now paid; false when the
   /// server refused (for example 409, stock too low) and it is still pending.
@@ -30,6 +34,7 @@ class PaymentViewModel extends ChangeNotifier {
 
   void clearError() {
     _errorMessage = null;
+    _errorIsStockConflict = false;
     notifyListeners();
   }
 
@@ -37,6 +42,7 @@ class PaymentViewModel extends ChangeNotifier {
     if (_isSubmitting) return false;
     _isSubmitting = true;
     _errorMessage = null;
+    _errorIsStockConflict = false;
     notifyListeners();
 
     try {
@@ -44,6 +50,7 @@ class PaymentViewModel extends ChangeNotifier {
       return true;
     } on ApiException catch (e) {
       _errorMessage = e.message;
+      _errorIsStockConflict = e.statusCode == 409;
       return false;
     } finally {
       _isSubmitting = false;
