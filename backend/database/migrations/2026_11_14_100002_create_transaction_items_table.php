@@ -18,6 +18,8 @@ return new class extends Migration
             $table->unsignedInteger('price');
             $table->unsignedInteger('subtotal');
             $table->timestamps();
+            // One row per menu item per transaction: a writer that forgets to merge duplicate lines fails loudly here instead of under-decrementing stock later.
+            $table->unique(['transaction_id', 'menu_item_id']);
         });
     }
 

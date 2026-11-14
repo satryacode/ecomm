@@ -185,8 +185,13 @@ class CompleteTransactionTest extends TestCase
 
         $transaction->items()->create($line);
 
-        $this->expectException(\Illuminate\Database\QueryException::class);
-        $transaction->items()->create($line);
+        try {
+            $transaction->items()->create($line);
+            $this->fail('The duplicate row should have been rejected.');
+        } catch (\Illuminate\Database\QueryException $e) {
+            // 23000 = integrity constraint violation (the unique index).
+            $this->assertSame('23000', $e->getCode());
+        }
     }
 
     public function test_unknown_transaction_returns_404(): void
