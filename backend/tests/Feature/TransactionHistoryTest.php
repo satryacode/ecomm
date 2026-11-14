@@ -1,0 +1,213 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\MenuItem;
+use App\Models\Transaction;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class TransactionHistoryTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function loginAsCashier(): void
+    {
+        Sanctum::actingAs(User::create([
+            'name' => 'Kasir Kantin',
+            'username' => 'kasir',
+            'email' => 'kasir@example.test',
+            'password' => 'kasir123',
+        ]));
+    }
+
+    /**
+     * Inserts a transaction with one line (1 x Nasi Goreng) worth $total.
+     * $paidAt is local Asia/Jakarta time, the same as the app stores it.
+     */
+    private function makeTransaction(string $status, int $total, ?string $paidAt): Transaction
+    {
+        $menuItem = MenuItem::firstOrCreate(
+            ['name' => 'Nasi Goreng'],
+            ['category' => 'food', 'price' => 10000, 'stock' => 15],
+        );
+
+        $transaction = Transaction::create(['status' => $status, 'total' => $total, 'paid_at' => $paidAt]);
+        $transaction->items()->create([
+            'menu_item_id' => $menuItem->id,
+            'quantity' => 1,
+            'price' => $total,
+            'subtotal' => $total,
+        ]);
+
+        return $transaction;
+    }
+
+    public function test_returns_total_income_and_count_for_the_date(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 10000, '2026-11-12 08:00:00');
+        $this->makeTransaction('paid', 25000, '2026-11-12 12:30:00');
+        $this->makeTransaction('paid', 7000, '2026-11-11 12:00:00'); // another day
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.date', '2026-11-12')
+            ->assertJsonPath('data.total_income', 35000)
+            ->assertJsonPath('data.transaction_count', 2)
+            ->assertJsonCount(2, 'data.transactions');
+    }
+
+    public function test_excludes_failed_transactions_from_list_and_totals(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 10000, '2026-11-12 09:00:00');
+        $this->makeTransaction('failed', 99000, null);
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 10000)
+            ->assertJsonPath('data.transaction_count', 1)
+            ->assertJsonCount(1, 'data.transactions')
+            ->assertJsonMissing(['status' => 'failed']);
+    }
+
+    public function test_excludes_pending_transactions_from_list_and_totals(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 10000, '2026-11-12 09:00:00');
+        $this->makeTransaction('pending', 99000, null);
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 10000)
+            ->assertJsonPath('data.transaction_count', 1)
+            ->assertJsonCount(1, 'data.transactions')
+            ->assertJsonMissing(['status' => 'pending']);
+    }
+
+    public function test_returns_zeros_for_a_date_with_no_transactions(): void
+    {
+        $this->loginAsCashier();
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertExactJson(['data' => [
+                'date' => '2026-11-12',
+                'total_income' => 0,
+                'transaction_count' => 0,
+                'transactions' => [],
+            ]]);
+    }
+
+    public function test_defaults_to_today_when_date_is_omitted(): void
+    {
+        $this->loginAsCashier();
+        $today = now()->format('Y-m-d'); // now() is Asia/Jakarta
+        $this->makeTransaction('paid', 12000, now()->format('Y-m-d H:i:s'));
+        $this->makeTransaction('paid', 5000, now()->subDays(2)->format('Y-m-d H:i:s'));
+
+        $this->getJson('/api/transactions')
+            ->assertOk()
+            ->assertJsonPath('data.date', $today)
+            ->assertJsonPath('data.total_income', 12000)
+            ->assertJsonPath('data.transaction_count', 1);
+    }
+
+    public function test_includes_paid_rows_later_today_than_the_current_time(): void
+    {
+        // Seeded sample data has paid rows at 08:00, 10:00 and 12:00 today, which
+        // may be in the future when seeded in the morning. They must still show.
+        $this->loginAsCashier();
+        $today = now()->format('Y-m-d');
+        $this->makeTransaction('paid', 8000, $today.' 23:59:00');
+
+        $this->getJson('/api/transactions')
+            ->assertOk()
+            ->assertJsonPath('data.transaction_count', 1);
+    }
+
+    public function test_rejects_a_malformed_date_with_422(): void
+    {
+        $this->loginAsCashier();
+
+        $this->getJson('/api/transactions?date=12-11-2026')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('date');
+    }
+
+    public function test_includes_transaction_items_in_each_row(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 10000, '2026-11-12 09:00:00');
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.transactions.0.status', 'paid')
+            ->assertJsonPath('data.transactions.0.total', 10000)
+            ->assertJsonPath('data.transactions.0.items.0.name', 'Nasi Goreng')
+            ->assertJsonPath('data.transactions.0.items.0.quantity', 1)
+            ->assertJsonPath('data.transactions.0.items.0.subtotal', 10000);
+    }
+
+    public function test_requires_authentication(): void
+    {
+        $this->getJson('/api/transactions?date=2026-11-12')->assertUnauthorized();
+    }
+
+    public function test_transaction_paid_late_at_night_wib_counts_on_that_local_date(): void
+    {
+        // paid_at 2026-11-12 23:30 Asia/Jakarta == 2026-11-12 16:30 UTC
+        // must appear under date=2026-11-12, not 2026-11-13
+        $this->loginAsCashier();
+        $late = $this->makeTransaction('paid', 18000, '2026-11-12 23:30:00');
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 18000)
+            ->assertJsonPath('data.transaction_count', 1)
+            ->assertJsonPath('data.transactions.0.id', $late->id);
+
+        $this->getJson('/api/transactions?date=2026-11-13')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 0)
+            ->assertJsonPath('data.transaction_count', 0)
+            ->assertJsonCount(0, 'data.transactions');
+    }
+
+    public function test_transaction_paid_just_after_midnight_wib_counts_on_the_new_local_date(): void
+    {
+        // Mirror case: 2026-11-13 00:30 Asia/Jakarta == 2026-11-12 17:30 UTC.
+        // A shift backward would wrongly put it on 2026-11-12.
+        $this->loginAsCashier();
+        $early = $this->makeTransaction('paid', 22000, '2026-11-13 00:30:00');
+
+        $this->getJson('/api/transactions?date=2026-11-13')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 22000)
+            ->assertJsonPath('data.transaction_count', 1)
+            ->assertJsonPath('data.transactions.0.id', $early->id);
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.total_income', 0)
+            ->assertJsonPath('data.transaction_count', 0)
+            ->assertJsonCount(0, 'data.transactions');
+    }
+
+    public function test_the_two_sides_of_midnight_do_not_leak_into_each_others_totals(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 18000, '2026-11-12 23:30:00');
+        $this->makeTransaction('paid', 22000, '2026-11-13 00:30:00');
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertJsonPath('data.total_income', 18000)
+            ->assertJsonPath('data.transaction_count', 1);
+        $this->getJson('/api/transactions?date=2026-11-13')
+            ->assertJsonPath('data.total_income', 22000)
+            ->assertJsonPath('data.transaction_count', 1);
+    }
+}

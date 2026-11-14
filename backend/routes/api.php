@@ -20,6 +20,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::get('/menu-items', [MenuItemController::class, 'index']);
+    Route::get('/transactions', [TransactionController::class, 'index']);
     Route::post('/transactions', [TransactionController::class, 'store']);
     Route::post('/transactions/{transaction}/complete', [TransactionController::class, 'complete']);
     Route::post('/transactions/{transaction}/cancel', [TransactionController::class, 'cancel']);

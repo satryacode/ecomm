@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreTransactionRequest;
 use App\Http\Resources\TransactionResource;
+use App\Http\Resources\TransactionSummaryResource;
 use App\Models\MenuItem;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -14,6 +16,38 @@ use RuntimeException;
 
 class TransactionController extends Controller
 {
+    /**
+     * GET /api/transactions?date=YYYY-MM-DD (needs a token)
+     *
+     * The history screen at closing time: the day's total income and how many
+     * sales there were. Only "paid" transactions are listed AND counted, so the
+     * summary can never disagree with the list under it. A day with no sales is
+     * a valid answer (zeros and an empty list), not a 404.
+     */
+    public function index(Request $request): TransactionSummaryResource
+    {
+        $request->validate(
+            ['date' => 'nullable|date_format:Y-m-d'],
+            ['date.date_format' => 'Tanggal harus berformat TTTT-BB-HH, contoh 2026-11-12.'],
+        );
+
+        // No date given: today in the app's timezone (Asia/Jakarta).
+        $date = $request->query('date') ?: now()->format('Y-m-d');
+
+        // with() loads the items and their menu items once for the whole list,
+        // instead of running two extra queries per transaction.
+        $transactions = Transaction::paidOn($date)
+            ->with('items.menuItem')
+            ->orderBy('paid_at')
+            ->get();
+
+        return new TransactionSummaryResource([
+            'date' => $date,
+            'total_income' => (int) $transactions->sum('total'),
+            'transactions' => $transactions,
+        ]);
+    }
+
     /**
      * POST /api/transactions (needs a token)
      *
