@@ -111,7 +111,8 @@ class _PayBar extends StatelessWidget {
   }
 
   Future<void> _pay(BuildContext context) async {
-    final catalog = context.read<CatalogViewModel>();
+    // No context.read here: this widget already holds the view model in its
+    // `catalog` field, and provider hands back the same instance either way.
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
