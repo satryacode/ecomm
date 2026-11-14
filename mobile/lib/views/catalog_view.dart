@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/menu_item.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/catalog_view_model.dart';
+import 'cart_view.dart';
 import 'widgets/cart_bar.dart';
 import 'widgets/menu_card.dart';
 
@@ -57,7 +58,7 @@ class _CatalogViewState extends State<CatalogView> {
         bottomNavigationBar: CartBar(
           itemCount: catalog.cartItemCount,
           total: catalog.cartTotal,
-          onTap: () => _open(const _CartPlaceholder()),
+          onTap: () => _open(const CartView()),
         ),
       ),
     );
@@ -134,19 +135,7 @@ class _CatalogViewState extends State<CatalogView> {
   }
 }
 
-// Stand-ins until the real screens exist.
-class _CartPlaceholder extends StatelessWidget {
-  const _CartPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Keranjang')),
-      body: const Center(child: Text('Keranjang menyusul')),
-    );
-  }
-}
-
+// Stand-in until the history screen exists.
 class _HistoryPlaceholder extends StatelessWidget {
   const _HistoryPlaceholder();
 
