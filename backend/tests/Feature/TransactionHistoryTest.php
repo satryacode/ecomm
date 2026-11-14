@@ -6,6 +6,7 @@ use App\Models\MenuItem;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -135,7 +136,8 @@ class TransactionHistoryTest extends TestCase
 
         $this->getJson('/api/transactions?date=12-11-2026')
             ->assertStatus(422)
-            ->assertJsonValidationErrors('date');
+            ->assertJsonValidationErrors('date')
+            ->assertJsonPath('errors.date.0', 'Tanggal harus berformat TTTT-BB-HH, contoh 2026-11-12.');
     }
 
     public function test_includes_transaction_items_in_each_row(): void
@@ -150,6 +152,59 @@ class TransactionHistoryTest extends TestCase
             ->assertJsonPath('data.transactions.0.items.0.name', 'Nasi Goreng')
             ->assertJsonPath('data.transactions.0.items.0.quantity', 1)
             ->assertJsonPath('data.transactions.0.items.0.subtotal', 10000);
+    }
+
+    public function test_lists_the_newest_sale_first(): void
+    {
+        $this->loginAsCashier();
+        $morning = $this->makeTransaction('paid', 10000, '2026-11-12 08:00:00');
+        $afternoon = $this->makeTransaction('paid', 10000, '2026-11-12 13:42:00');
+        // Inserted last but paid earlier: order must follow paid_at, not id.
+        $earlier = $this->makeTransaction('paid', 10000, '2026-11-12 09:00:00');
+        // Same second as $afternoon: the higher id comes first.
+        $sameSecond = $this->makeTransaction('paid', 10000, '2026-11-12 13:42:00');
+
+        $this->getJson('/api/transactions?date=2026-11-12')
+            ->assertOk()
+            ->assertJsonPath('data.transactions.0.id', $sameSecond->id)
+            ->assertJsonPath('data.transactions.1.id', $afternoon->id)
+            ->assertJsonPath('data.transactions.2.id', $earlier->id)
+            ->assertJsonPath('data.transactions.3.id', $morning->id);
+    }
+
+    public function test_an_empty_date_falls_back_to_today(): void
+    {
+        $this->loginAsCashier();
+        $this->makeTransaction('paid', 12000, now()->format('Y-m-d H:i:s'));
+
+        $this->getJson('/api/transactions?date=')
+            ->assertOk()
+            ->assertJsonPath('data.date', now()->format('Y-m-d'))
+            ->assertJsonPath('data.transaction_count', 1);
+    }
+
+    public function test_runs_a_fixed_number_of_queries_however_many_sales_there_are(): void
+    {
+        $this->loginAsCashier();
+        foreach (range(1, 5) as $i) {
+            $this->makeTransaction('paid', 1000 * $i, '2026-11-12 10:0'.$i.':00');
+        }
+
+        // Count only the history queries, so Sanctum's own lookups cannot make
+        // this brittle: transactions, transaction_items, menu_items. More than
+        // three would mean an N+1 has crept in.
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            if (str_contains($query->sql, '`transactions`')
+                || str_contains($query->sql, '`transaction_items`')
+                || str_contains($query->sql, '`menu_items`')) {
+                $queries[] = $query->sql;
+            }
+        });
+
+        $this->getJson('/api/transactions?date=2026-11-12')->assertOk();
+
+        $this->assertCount(3, $queries);
     }
 
     public function test_requires_authentication(): void

@@ -38,7 +38,8 @@ class TransactionController extends Controller
         // instead of running two extra queries per transaction.
         $transactions = Transaction::paidOn($date)
             ->with('items.menuItem')
-            ->orderBy('paid_at')
+            ->latest('paid_at') // newest sale first, as in the approved riwayat design
+            ->orderByDesc('id') // tie-break: two sales can share a paid_at second
             ->get();
 
         return new TransactionSummaryResource([

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -32,11 +33,18 @@ class Transaction extends Model
      * 23:59:59. Do not "simplify" this to paid_at <= now(): the seeded rows can
      * be later today than the current time, and going through UTC would move
      * every sale after 17:00 local onto the next day.
+     *
+     * The range is half-open: from this midnight up to, but not including, the
+     * next midnight. That has no edge to get wrong; ending at "23:59:59" would
+     * silently drop a sale at 23:59:59.5.
      */
     public function scopePaidOn(Builder $query, string $date): void
     {
+        $nextDay = Carbon::parse($date)->addDay()->format('Y-m-d');
+
         $query->where('status', self::STATUS_PAID)
-            ->whereBetween('paid_at', [$date.' 00:00:00', $date.' 23:59:59']);
+            ->where('paid_at', '>=', $date.' 00:00:00')
+            ->where('paid_at', '<', $nextDay.' 00:00:00');
     }
 
     public function items(): HasMany
