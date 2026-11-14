@@ -138,4 +138,25 @@ void main() {
     expect(history.summary!.totalIncome, 0);
     expect(history.isLoading, isFalse);
   });
+
+  test('a failure that arrives after the date moved on is discarded too',
+      () async {
+    final held = Completer<http.Response>();
+    var calls = 0;
+    final history = _viewModel((request) {
+      calls++;
+      if (calls == 1) return held.future; // today: fails late
+      return Future.value(http.Response(_emptyDay, 200, headers: _jsonHeaders));
+    });
+
+    final firstLoad = history.load(); // deliberately not awaited
+    await history.previousDay();
+
+    held.completeError(http.ClientException('no route to host'));
+    await firstLoad;
+
+    expect(history.errorMessage, isNull);
+    expect(history.summary!.transactionCount, 0);
+    expect(history.isLoading, isFalse);
+  });
 }
