@@ -61,3 +61,205 @@ This is a shared local teaching account. It is not for production.
 The sample transactions are dated relative to the day you seed (today, yesterday, 2 and 3 days ago), so the history screen's default "today" view is never empty. They are all `paid` with `paid_at` set. They deliberately do **not** reduce menu stock: the stock numbers in the seeder are already the current stock, so this is not a bug.
 
 To reset everything to this seeded state: `"C:/xampp/php/php.exe" artisan migrate:fresh --seed` (from `backend/`).
+
+## After pulling: run `migrate:fresh --seed`
+
+Whenever you pull new commits, run this from `backend/`:
+
+```bash
+"C:/xampp/php/php.exe" artisan migrate:fresh --seed
+```
+
+Several migrations were amended in place during development instead of being added as new ones. A database created from an older checkout silently lacks the unique index on `transaction_items (transaction_id, menu_item_id)`, and plain `artisan migrate` reports "Nothing to migrate" because those migrations are already recorded as run. `migrate:fresh --seed` drops every table and rebuilds it, so it is the only safe way to catch up. It also resets stock and the sample transactions to their seeded values.
+
+## API reference
+
+Base URL: `http://127.0.0.1:8000/api`. Send `Accept: application/json` and, for POST bodies, `Content-Type: application/json`. Money is an unsigned integer in rupiah. Every example below was captured with `curl` against a running `artisan serve` and the freshly seeded database (cashier `kasir` / `kasir123`; tokens are shortened here).
+
+| Method | Path | Token | Purpose |
+|---|---|---|---|
+| POST | `/login` | no | Exchange username and password for a token |
+| POST | `/logout` | yes | Revoke the current token |
+| GET | `/menu-items` | yes | The catalogue with current stock |
+| POST | `/transactions` | yes | Create a pending transaction (stock untouched) |
+| POST | `/transactions/{id}/complete` | yes | Pay it and deduct stock |
+| POST | `/transactions/{id}/cancel` | yes | Cancel it (status `failed`), stock untouched |
+| GET | `/transactions?date=YYYY-MM-DD` | yes | Paid transactions of one day plus totals |
+
+"Token: yes" means the request must carry `Authorization: Bearer <token>`. Without a valid token the answer is `401 {"message":"Unauthenticated."}`.
+
+A transaction's `status` is `pending`, `paid` or `failed` (cancelled). Only `paid` transactions count towards history and income.
+
+### POST /login
+
+No token. Body: `username`, `password`. Throttled to 5 attempts per minute.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/login \
+  -H "Accept: application/json" -H "Content-Type: application/json" \
+  -d '{"username":"kasir","password":"kasir123"}'
+```
+
+```json
+// 200 OK
+{"token":"1|dC9jD07EesJ7BR2zdhpXcJheFroqSmYz...","user":{"id":1,"name":"Kasir Kantin","username":"kasir"}}
+```
+
+Keep the whole `token` string (including the `1|` prefix) and send it as `Authorization: Bearer <token>` on every other call.
+
+### POST /logout
+
+Token required, no body. Revokes the token used for the call.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/logout \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```
+// 204 No Content (empty body)
+```
+
+Reusing that token afterwards fails:
+
+```bash
+curl http://127.0.0.1:8000/api/menu-items \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```json
+// 401 Unauthorized
+{"message":"Unauthenticated."}
+```
+
+### GET /menu-items
+
+Token required. Returns all 22 items; `category` is `food` or `drink`. The list is shortened here.
+
+```bash
+curl http://127.0.0.1:8000/api/menu-items \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```json
+// 200 OK
+{"data":[
+  {"id":1,"name":"Nasi Goreng","category":"food","price":10000,"stock":15},
+  {"id":2,"name":"Nasi Ayam Geprek","category":"food","price":13000,"stock":12},
+  {"id":3,"name":"Mie Ayam","category":"food","price":12000,"stock":10},
+  ...
+]}
+```
+
+### POST /transactions
+
+Token required. Body: `items`, a non-empty list of `{menu_item_id, quantity}` (quantity is an integer of at least 1). The server reads prices from the database and computes the total itself. The transaction is created as `pending`; stock is checked but **not** deducted until you complete it.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/transactions \
+  -H "Accept: application/json" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <token>" \
+  -d '{"items":[{"menu_item_id":1,"quantity":2},{"menu_item_id":13,"quantity":1}]}'
+```
+
+```json
+// 201 Created
+{"data":{"id":8,"status":"pending","total":23000,"items":[
+  {"menu_item_id":1,"name":"Nasi Goreng","quantity":2,"price":10000,"subtotal":20000},
+  {"menu_item_id":13,"name":"Es Teh Manis","quantity":1,"price":3000,"subtotal":3000}
+]}}
+```
+
+Asking for more than is in stock is rejected with 422 and nothing is created (sent with `{"items":[{"menu_item_id":1,"quantity":999}]}`):
+
+```json
+// 422 Unprocessable Content
+{"message":"Stok Nasi Goreng tidak cukup: diminta 999, sisa 13.","errors":{"items":["Stok Nasi Goreng tidak cukup: diminta 999, sisa 13."]}}
+```
+
+### POST /transactions/{id}/complete
+
+Token required, no body. Marks a pending transaction `paid` and deducts stock for every line. In the captured session Nasi Goreng went from `stock` 15 to 13 after completing the order above (2 sold), and Es Teh Manis from 40 to 39.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/transactions/8/complete \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```json
+// 200 OK
+{"data":{"id":8,"status":"paid","total":23000,"items":[
+  {"menu_item_id":1,"name":"Nasi Goreng","quantity":2,"price":10000,"subtotal":20000},
+  {"menu_item_id":13,"name":"Es Teh Manis","quantity":1,"price":3000,"subtotal":3000}
+]}}
+```
+
+Completing a transaction that is already paid is a 409 conflict, and stock is not deducted a second time:
+
+```json
+// 409 Conflict
+{"message":"Transaksi ini sudah selesai dibayar."}
+```
+
+### POST /transactions/{id}/cancel
+
+Token required, no body. Marks a pending transaction `failed`. Stock was never deducted for a pending transaction, so cancelling leaves stock exactly as it was (verified: Nasi Goreng stayed at 13). A cancelled transaction does not appear in history.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/transactions/9/cancel \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```json
+// 200 OK
+{"data":{"id":9,"status":"failed","total":10000,"items":[
+  {"menu_item_id":1,"name":"Nasi Goreng","quantity":1,"price":10000,"subtotal":10000}
+]}}
+```
+
+### GET /transactions?date=YYYY-MM-DD
+
+Token required. Returns the **paid** transactions whose payment time falls on that local (Asia/Jakarta) day, newest first, with `total_income` (sum of their totals) and `transaction_count`. Pending and cancelled transactions are left out. The list is shortened here.
+
+```bash
+curl "http://127.0.0.1:8000/api/transactions?date=2026-11-14" \
+  -H "Accept: application/json" -H "Authorization: Bearer <token>"
+```
+
+```json
+// 200 OK
+{"data":{"date":"2026-11-14","total_income":92000,"transaction_count":4,"transactions":[
+  {"id":8,"status":"paid","total":23000,"items":[
+    {"menu_item_id":1,"name":"Nasi Goreng","quantity":2,"price":10000,"subtotal":20000},
+    {"menu_item_id":13,"name":"Es Teh Manis","quantity":1,"price":3000,"subtotal":3000}
+  ]},
+  {"id":3,"status":"paid","total":28000,"items":[ ... ]},
+  ...
+]}}
+```
+
+That day held the 3 seeded transactions (69,000) before the order above was completed; afterwards 4 and 92,000. The order that was created and then cancelled (id 9) is not in the list, and the totals did not change.
+
+### Reading validation errors (for the Flutter client)
+
+Validation failures return 422 with both a top-level `message` and an `errors` object keyed by field. **Read `errors.<field>`, not the top-level `message`.** When several fields fail, Laravel builds `message` from the first error and appends an English suffix. Real example, from `{"items":[{"menu_item_id":999,"quantity":0}]}`:
+
+```json
+// 422 Unprocessable Content
+{"message":"Menu tidak ditemukan. (and 1 more error)",
+ "errors":{"items.0.menu_item_id":["Menu tidak ditemukan."],"items.0.quantity":["Jumlah minimal 1."]}}
+```
+
+The `errors` entries are fully Indonesian and safe to show to a cashier; the `(and 1 more error)` suffix is English. The same applies to the empty-cart case (`errors.items`) and to the over-stock error shown above. The 401 body (`Unauthenticated.`) is also English, so the app should handle a 401 by returning to the login screen rather than displaying that text.
+
+## Seeing the sold-out state ("Habis")
+
+Every one of the 22 seeded items has stock above zero, so the catalogue's greyed-out "Habis" state is not visible out of the box. To reach it, either:
+
+- sell an item out through the API: create and complete transactions until its `stock` hits 0 (for example Soto Ayam, id 5, starts at 8), or
+- set one item's stock to 0 directly:
+  ```bash
+  "C:/xampp/mysql/bin/mysql.exe" -u root ecomm -e "UPDATE menu_items SET stock = 0 WHERE id = 5;"
+  ```
+
+Run `migrate:fresh --seed` to restore the original stock.

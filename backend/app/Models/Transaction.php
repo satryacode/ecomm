@@ -3,9 +3,9 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class Transaction extends Model
 {
@@ -29,8 +29,8 @@ class Transaction extends Model
     /**
      * Paid transactions whose paid_at falls on the given local calendar day
      * ($date is "YYYY-MM-DD"). paid_at is stored in app time (Asia/Jakarta), so
-     * the day boundary is written out explicitly as local midnight to local
-     * 23:59:59. Do not "simplify" this to paid_at <= now(): the seeded rows can
+     * the day boundary is written out explicitly, running from local midnight up
+     * to the next local midnight. Do not "simplify" this to paid_at <= now(): the seeded rows can
      * be later today than the current time, and going through UTC would move
      * every sale after 17:00 local onto the next day.
      *
