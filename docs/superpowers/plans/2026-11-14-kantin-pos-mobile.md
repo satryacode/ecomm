@@ -391,7 +391,11 @@ Expected: FAIL — `api_service.dart` does not exist.
 
 - [ ] **Step 3: Implement `api_exception.dart` and `api_service.dart`**
 
-Two private helpers carry every request, so the error handling is written once: `Future<dynamic> _get(String path, {Map<String, String>? query})` and `Future<dynamic> _post(String path, [Map<String, dynamic>? body])`. Each wraps its call in `.timeout(const Duration(seconds: 10))` and catches `http.ClientException`, `SocketException` and `TimeoutException`, rethrowing the connection sentence. Both end in one private `dynamic _readBody(http.Response response)` that decides, in this order:
+Two private helpers carry every request, so the error handling is written once: `Future<dynamic> _get(String path, {Map<String, String>? query})` and `Future<dynamic> _post(String path, [Map<String, dynamic>? body])`. Each wraps its call in `.timeout(const Duration(seconds: 10))` and catches exactly two things — `http.ClientException` and `TimeoutException` (from `dart:async`) — rethrowing the connection sentence.
+
+**Do not catch `SocketException`, and do not import `dart:io`.** `dart:io` does not exist on the web, so importing it breaks `flutter build web`, which is this project's only verification target. It is not needed: `package:http` wraps a refused or dropped socket in `ClientException` on every platform, so catching `ClientException` covers the dead-server case on Chrome, on Android and on a physical tablet alike.
+
+Both helpers end in one private `dynamic _readBody(http.Response response)` that decides, in this order:
 
 1. status `204`, or a 2xx with an empty body → return `null`.
 2. the body is not valid JSON → throw `ApiException('Server mengirim respons yang tidak dikenali (HTTP <code>).', statusCode: code)`.
