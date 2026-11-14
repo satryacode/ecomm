@@ -92,7 +92,8 @@ class TransactionController extends Controller
     public function complete(Transaction $transaction): JsonResponse
     {
         // Step 1: only a pending transaction can be completed. This also stops a
-        // double tap on Selesai from taking the stock down twice.
+        // double tap on Selesai from taking the stock down twice. This reads a
+        // possibly stale copy; the locked re-read in Step 2 is the one that counts.
         if ($transaction->status !== Transaction::STATUS_PENDING) {
             return $this->notPendingResponse($transaction);
         }
@@ -102,15 +103,25 @@ class TransactionController extends Controller
         // check again, inside a database transaction, with the rows locked. While
         // we hold the lock nobody else can change these rows, so the numbers we
         // read are the numbers we decrement.
-        $problems = DB::transaction(function () use ($transaction) {
+        //
+        // The closure returns one of three things, and Step 3 reacts to each:
+        //   a Transaction  -> it was no longer pending, answer 409 "not pending"
+        //   a list of items -> stock is short, answer 409 naming those items
+        //   null           -> everything worked, answer 200
+        $result = DB::transaction(function () use ($transaction) {
             // Lock the transaction row and re-read its status. Two requests can
             // both pass Step 1; the second one waits here, then sees "paid".
-            $locked = Transaction::lockForUpdate()->find($transaction->id);
+            $locked = Transaction::lockForUpdate()->findOrFail($transaction->id);
             if ($locked->status !== Transaction::STATUS_PENDING) {
-                return $locked;
+                return $locked; // Step 3 answers 409 "not pending"
             }
 
-            $quantities = $locked->items()->pluck('quantity', 'menu_item_id');
+            // Total quantity per menu item. Summing (instead of trusting one row
+            // per item) keeps this check correct even if a transaction ever holds
+            // two lines for the same item; the database also forbids that.
+            $quantities = $locked->items()->get()
+                ->groupBy('menu_item_id')
+                ->map->sum('quantity');
 
             // Lock the menu items in id order so two requests cannot wait on
             // each other in a circle (a deadlock).
@@ -133,13 +144,14 @@ class TransactionController extends Controller
                 }
             }
             if ($problems) {
-                return $problems; // nothing was written, so nothing to undo
+                return $problems; // nothing was written; Step 3 answers 409 with this list
             }
 
             // All items are available: take the stock down. The "stock >= qty"
             // condition makes each UPDATE refuse to go below zero even if
             // something above is wrong. Zero rows changed means it refused;
-            // throwing rolls back every decrement made so far.
+            // throwing rolls back every decrement made so far. This should never
+            // happen while we hold the lock; it is a safety net.
             foreach ($menuItems as $menuItem) {
                 $requested = $quantities[$menuItem->id];
                 $changed = MenuItem::where('id', $menuItem->id)
@@ -155,19 +167,19 @@ class TransactionController extends Controller
                 'paid_at' => now(),
             ]);
 
-            return null;
+            return null; // success; Step 3 answers 200
         });
 
         // Step 3: report what happened. Nothing is partly done: either every
         // item was decremented and the transaction is paid, or nothing changed.
-        if ($problems instanceof Transaction) {
-            return $this->notPendingResponse($problems);
+        if ($result instanceof Transaction) {
+            return $this->notPendingResponse($result);
         }
 
-        if ($problems) {
+        if ($result) {
             return response()->json([
-                'message' => 'Stok tidak cukup untuk '.Arr::join(array_column($problems, 'name'), ', ', ' dan ').'. Pembayaran belum bisa diselesaikan.',
-                'items' => $problems,
+                'message' => 'Stok tidak cukup untuk '.Arr::join(array_column($result, 'name'), ', ', ' dan ').'. Pembayaran belum bisa diselesaikan.',
+                'items' => $result,
             ], 409);
         }
 

@@ -157,6 +157,38 @@ class CompleteTransactionTest extends TestCase
         $this->assertSame(3, $nasi->fresh()->stock);
     }
 
+    public function test_duplicate_lines_are_merged_then_rechecked_and_decremented_as_one_total(): void
+    {
+        $this->loginAsCashier();
+        $nasi = $this->nasiGoreng(15);
+        $id = $this->pendingTransaction([
+            ['menu_item_id' => $nasi->id, 'quantity' => 2],
+            ['menu_item_id' => $nasi->id, 'quantity' => 3],
+        ]);
+
+        // Stock 4 is enough for either line alone but not for the merged 5.
+        $nasi->update(['stock' => 4]);
+        $this->postJson("/api/transactions/{$id}/complete")
+            ->assertStatus(409)
+            ->assertJsonFragment(['name' => 'Nasi Goreng', 'requested' => 5, 'available' => 4]);
+
+        $nasi->update(['stock' => 15]);
+        $this->postJson("/api/transactions/{$id}/complete")->assertOk();
+        $this->assertSame(10, $nasi->fresh()->stock);
+    }
+
+    public function test_database_rejects_two_rows_for_the_same_item_in_one_transaction(): void
+    {
+        $nasi = $this->nasiGoreng();
+        $transaction = Transaction::create(['total' => 0]);
+        $line = ['menu_item_id' => $nasi->id, 'quantity' => 1, 'price' => 10000, 'subtotal' => 10000];
+
+        $transaction->items()->create($line);
+
+        $this->expectException(\Illuminate\Database\QueryException::class);
+        $transaction->items()->create($line);
+    }
+
     public function test_unknown_transaction_returns_404(): void
     {
         $this->loginAsCashier();
