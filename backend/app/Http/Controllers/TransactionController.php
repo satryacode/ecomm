@@ -86,7 +86,6 @@ class TransactionController extends Controller
         // and the total is the sum of the line subtotals. Any "price" or "total"
         // in the request body is never read, so the app cannot set its own price.
         // This is the project's headline example of a rule living in the backend.
-        //
         $lines = [];
         $total = 0;
         foreach ($quantities as $id => $quantity) {
