@@ -47,3 +47,17 @@ Semua perintah dari langkah 3 ke bawah dijalankan dari dalam folder `backend/`. 
 Tests run against the MySQL database `ecomm_test` (see `backend/phpunit.xml`), not SQLite, so column types and timezone behaviour match the real app.
 
 The app timezone is `Asia/Jakarta` (`APP_TIMEZONE` in `.env`); daily sales totals depend on it.
+
+## Akun kasir dan data contoh
+
+`artisan db:seed` mengisi satu akun kasir, 22 menu (12 makanan, 10 minuman) dan beberapa transaksi contoh.
+
+| Username | Password |
+|---|---|
+| `kasir` | `kasir123` |
+
+This is a shared local teaching account. It is not for production.
+
+The sample transactions are dated relative to the day you seed (today, yesterday, 2 and 3 days ago), so the history screen's default "today" view is never empty. They are all `paid` with `paid_at` set. They deliberately do **not** reduce menu stock: the stock numbers in the seeder are already the current stock, so this is not a bug.
+
+To reset everything to this seeded state: `"C:/xampp/php/php.exe" artisan migrate:fresh --seed` (from `backend/`).
