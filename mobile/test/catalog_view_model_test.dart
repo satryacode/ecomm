@@ -185,6 +185,8 @@ void main() {
 
     final first = catalog.checkout();
     final second = await catalog.checkout();
+    // The mock is only reached after a few microtask turns, so yield once;
+    // otherwise hits would still read 0 and the test passes for the wrong reason.
     // Let the first request travel through the http client to the mock.
     await Future<void>.delayed(Duration.zero);
 
@@ -245,5 +247,30 @@ void main() {
     expect(catalog.cart, isEmpty);
     expect(menuHits, 1);
     expect(catalog.foods.first.stock, 13);
+  });
+
+  test(
+      'a failed catalogue load sets a readable message, and a later success clears it',
+      () async {
+    var serverIsDown = true;
+    final catalog = _viewModel((request) async {
+      if (serverIsDown) throw http.ClientException('connection refused');
+      return http.Response(
+          _menuJson([_row(1, 'Nasi Goreng', 'food', 10000, 15)]), 200,
+          headers: _jsonHeaders);
+    });
+
+    await catalog.loadMenuItems();
+
+    expect(catalog.foods, isEmpty);
+    expect(catalog.drinks, isEmpty);
+    expect(catalog.isLoading, false);
+    expect(catalog.errorMessage, contains('config.dart'));
+
+    serverIsDown = false;
+    await catalog.loadMenuItems();
+
+    expect(catalog.errorMessage, isNull);
+    expect(catalog.foods.length, 1);
   });
 }
