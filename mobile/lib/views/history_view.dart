@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../format.dart';
 import '../models/daily_summary.dart';
-import '../models/transaction.dart';
 import '../services/api_service.dart';
 import '../viewmodels/history_view_model.dart';
 import 'widgets/transaction_detail_sheet.dart';
@@ -146,7 +145,7 @@ class _HistoryViewState extends State<HistoryView> {
       itemBuilder: (context, index) {
         final tx = summary.transactions[index];
         return ListTile(
-          title: Text(_rowTitle(tx)),
+          title: Text(formatTransactionTitle(tx)),
           trailing: Text(formatRupiah(tx.total)),
           onTap: () => showModalBottomSheet<void>(
             context: context,
@@ -155,12 +154,5 @@ class _HistoryViewState extends State<HistoryView> {
         );
       },
     );
-  }
-
-  String _rowTitle(Transaction tx) {
-    // paidAt! is safe only because the history endpoint returns paid
-    // transactions exclusively, and a paid transaction always has a paid_at.
-    return '#${tx.id.toString().padLeft(4, '0')}  '
-        '${formatTime(tx.paidAt!.toLocal())}';
   }
 }

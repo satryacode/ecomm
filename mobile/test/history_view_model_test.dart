@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -110,6 +112,30 @@ void main() {
 
     expect(history.errorMessage, contains('Tidak bisa terhubung'));
     expect(history.summary!.totalIncome, 92000);
+    expect(history.isLoading, isFalse);
+  });
+
+  test('a response that arrives after the date moved on is discarded',
+      () async {
+    final held = Completer<http.Response>();
+    var calls = 0;
+    final history = _viewModel((request) {
+      calls++;
+      if (calls == 1) return held.future; // today: answered late
+      return Future.value(http.Response(_emptyDay, 200, headers: _jsonHeaders));
+    });
+
+    final today = history.dateParam;
+    final firstLoad = history.load(); // deliberately not awaited
+    await history.previousDay();
+    final yesterday = history.dateParam;
+
+    held.complete(http.Response(_day, 200, headers: _jsonHeaders));
+    await firstLoad;
+
+    expect(yesterday, isNot(today));
+    expect(history.dateParam, yesterday);
+    expect(history.summary!.totalIncome, 0);
     expect(history.isLoading, isFalse);
   });
 }

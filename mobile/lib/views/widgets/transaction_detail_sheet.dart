@@ -22,11 +22,7 @@ class TransactionDetailSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              // paidAt! is safe only because the history endpoint returns
-              // paid transactions exclusively, and a paid transaction always
-              // has a paid_at.
-              '#${transaction.id.toString().padLeft(4, '0')}  '
-              '${formatTime(transaction.paidAt!.toLocal())}',
+              formatTransactionTitle(transaction),
               style: textTheme.titleLarge,
             ),
             const Divider(height: 24),

@@ -1,6 +1,8 @@
 // Formatting helpers for money, dates and times.
 // We avoid the `intl` package: it is a whole dependency for a handful of words.
 
+import 'models/transaction.dart';
+
 const List<String> _dayNames = [
   'Senin',
   'Selasa',
@@ -60,4 +62,13 @@ String formatTime(DateTime dateTime) {
   final hour = dateTime.hour.toString().padLeft(2, '0');
   final minute = dateTime.minute.toString().padLeft(2, '0');
   return '$hour:$minute';
+}
+
+/// A paid sale as one line: "#0037  13:42".
+String formatTransactionTitle(Transaction tx) {
+  // paidAt! is safe only because the history endpoint returns paid
+  // transactions exclusively, and a paid transaction always has a paid_at.
+  // Do not call this on a pending or failed sale.
+  final id = tx.id.toString().padLeft(4, '0');
+  return '#$id  ${formatTime(tx.paidAt!.toLocal())}';
 }

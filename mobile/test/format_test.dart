@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kantin_pos/format.dart';
+import 'package:kantin_pos/models/transaction.dart';
 
 void main() {
   test('formatRupiah groups thousands with dots', () {
@@ -24,5 +25,16 @@ void main() {
   test('formatTime is zero-padded 24-hour', () {
     expect(formatTime(DateTime(2026, 11, 14, 13, 42)), '13:42');
     expect(formatTime(DateTime(2026, 11, 14, 9, 5)), '09:05');
+  });
+
+  test('formatTransactionTitle is # plus a four-digit id, then the time', () {
+    final tx = Transaction(
+      id: 37,
+      status: 'paid',
+      total: 72000,
+      paidAt: DateTime(2026, 11, 14, 13, 42),
+      items: const [],
+    );
+    expect(formatTransactionTitle(tx), '#0037  13:42');
   });
 }
