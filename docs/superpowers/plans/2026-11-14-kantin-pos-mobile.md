@@ -617,6 +617,11 @@ test('a server error during checkout leaves the cart intact and sets errorMessag
 test('finishSale empties the cart and reloads the catalogue', () async { ... });
 ```
 
+```dart
+test('a failed catalogue load sets a readable message, and a later success clears it', () async { ... });
+```
+first answer is a dead server (the mock throws `http.ClientException`): assert `foods` and `drinks` are empty, `isLoading` is false, and `errorMessage` is the service's own sentence naming `config.dart`. Then let the next `GET /menu-items` succeed, call `loadMenuItems()` again, and assert `errorMessage` is back to null and the items arrived. Without this test the `errorMessage`-plus-`Coba lagi` branch of `CatalogView` — the screen a student sees whenever they forget to start `php artisan serve`, which is the single most common way this project fails on a first run — is never exercised.
+
 - [ ] **Step 2: Run it and watch it fail**
 
 Run: `/c/src/flutter/bin/flutter test test/catalog_view_model_test.dart`
