@@ -907,6 +907,11 @@ test('a response that arrives after the date moved on is discarded', () async { 
 ```
 hold the first request's response on a `Completer<http.Response>`; call `load()` without awaiting it; `await previousDay()`, answering that one immediately with the empty day; then complete the held response with the 92000 day. Assert `summary!.totalIncome` is 0 and `dateParam` is still the previous day — the superseded answer must not paint the screen. Every other test in this list awaits its calls in sequence, so no response ever arrives out of order and nothing else can catch a broken guard. Without this, deleting the `requestedDate` comparison leaves the whole suite green while a cashier tapping the arrow twice quickly reads one day's income under another day's date.
 
+```dart
+test('a failure that arrives after the date moved on is discarded too', () async { ... });
+```
+the same shape, but the held first request fails instead of succeeding: complete it by throwing `http.ClientException`. Assert `errorMessage` is still null and the second day's summary is still on screen. The guard lives in three places — the success path, the `ApiException` path and the `finally` — and the test above only exercises two of them, so without this one the error branch can be deleted with the suite still green. The symptom it prevents is a cashier moving to a working day and being told the server is unreachable, because a request for a day they have already left failed after they left it.
+
 - [ ] **Step 2: Run it and watch it fail**
 
 Run: `/c/src/flutter/bin/flutter test test/history_view_model_test.dart`
