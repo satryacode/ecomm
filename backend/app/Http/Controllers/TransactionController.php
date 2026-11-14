@@ -209,8 +209,11 @@ class TransactionController extends Controller
         // This is the check that cannot be raced. Selesai and Batal sit side by
         // side, so complete() may commit between the check above and this write.
         // The "status = pending" condition is part of the UPDATE itself, so the
-        // database decides in one step. One statement, one row: no DB::transaction
-        // and no lock needed. Zero rows changed means someone else got there first.
+        // database decides in one step. Compare complete(): it writes many rows
+        // (stock and status), so it needs a DB::transaction and a locked re-read.
+        // This writes one row, so one guarded statement does the whole job and
+        // no transaction or lock is needed. Zero rows changed means someone else
+        // got there first.
         $changed = Transaction::where('id', $transaction->id)
             ->where('status', Transaction::STATUS_PENDING)
             ->update(['status' => Transaction::STATUS_FAILED]);

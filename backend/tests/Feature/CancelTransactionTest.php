@@ -94,15 +94,31 @@ class CancelTransactionTest extends TestCase
         $this->assertSame(13, $nasi->fresh()->stock);
     }
 
+    public function test_cancelling_twice_returns_409_and_stays_failed(): void
+    {
+        $this->loginAsCashier();
+        $nasi = $this->nasiGoreng();
+        $id = $this->pendingTransaction([['menu_item_id' => $nasi->id, 'quantity' => 2]]);
+
+        $this->postJson("/api/transactions/{$id}/cancel")->assertOk();
+
+        $this->postJson("/api/transactions/{$id}/cancel")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Transaksi ini sudah dibatalkan.');
+
+        $this->assertSame(Transaction::STATUS_FAILED, Transaction::find($id)->status);
+    }
+
     public function test_cancel_refuses_when_the_transaction_was_paid_in_the_meantime(): void
     {
         $this->loginAsCashier();
         $nasi = $this->nasiGoreng(15);
         $id = $this->pendingTransaction([['menu_item_id' => $nasi->id, 'quantity' => 2]]);
 
-        // Route-model binding re-reads the row on every HTTP request, so the stale
-        // copy cannot be produced through the HTTP layer. Simulate the interleaving
-        // by calling the controller method with a copy loaded while still pending.
+        // In real life two near-simultaneous requests can both read "pending"
+        // before complete() commits. A test cannot force that interleaving
+        // deterministically over HTTP, so we simulate it: load the model while
+        // it is still pending, then pay, then hand the stale copy to cancel().
         $stale = Transaction::find($id);
         $this->assertSame(Transaction::STATUS_PENDING, $stale->status);
 
