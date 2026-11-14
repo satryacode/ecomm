@@ -107,6 +107,22 @@ curl -X POST http://127.0.0.1:8000/api/login \
 
 Keep the whole `token` string (including the `1|` prefix) and send it as `Authorization: Bearer <token>` on every other call.
 
+A wrong username or password gives a 422 whose message is Indonesian and sits under `errors.username`, so the login form can show it beneath the field:
+
+```json
+// 422 Unprocessable Content
+{"message":"Username atau password salah.","errors":{"username":["Username atau password salah."]}}
+```
+
+Login is limited to **5 attempts per minute**. The sixth attempt within the minute is refused (the `Retry-After` header says how many seconds to wait; 48 in the capture):
+
+```json
+// 429 Too Many Requests
+{"message":"Too Many Attempts.", ...}
+```
+
+With `APP_DEBUG=true` (the `.env.example` default) Laravel also adds `exception`, `file`, `line` and `trace` fields to error bodies like this one; ignore them, and note the `message` here is English.
+
 ### POST /logout
 
 Token required, no body. Revokes the token used for the call.
@@ -170,7 +186,7 @@ curl -X POST http://127.0.0.1:8000/api/transactions \
 ]}}
 ```
 
-Asking for more than is in stock is rejected with 422 and nothing is created (sent with `{"items":[{"menu_item_id":1,"quantity":999}]}`):
+Asking for more than is in stock is rejected with 422 and nothing is created (sent with `{"items":[{"menu_item_id":1,"quantity":999}]}`; captured after the order above had been completed, hence "sisa 13" rather than the 15 shown in the menu example):
 
 ```json
 // 422 Unprocessable Content
@@ -219,7 +235,7 @@ curl -X POST http://127.0.0.1:8000/api/transactions/9/cancel \
 
 ### GET /transactions?date=YYYY-MM-DD
 
-Token required. Returns the **paid** transactions whose payment time falls on that local (Asia/Jakarta) day, newest first, with `total_income` (sum of their totals) and `transaction_count`. Pending and cancelled transactions are left out. The list is shortened here.
+Token required. Returns the **paid** transactions whose payment time falls on that local (Asia/Jakarta) day, newest first, with `total_income` (sum of their totals) and `transaction_count`. Pending and cancelled transactions are left out. The list is shortened here. Transaction objects in every response (create, complete, cancel and history) carry `id`, `status`, `total` and `items` only: there is no `paid_at` field.
 
 ```bash
 curl "http://127.0.0.1:8000/api/transactions?date=2026-11-14" \

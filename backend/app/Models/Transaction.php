@@ -29,10 +29,10 @@ class Transaction extends Model
     /**
      * Paid transactions whose paid_at falls on the given local calendar day
      * ($date is "YYYY-MM-DD"). paid_at is stored in app time (Asia/Jakarta), so
-     * the day boundary is written out explicitly, running from local midnight up
-     * to the next local midnight. Do not "simplify" this to paid_at <= now(): the seeded rows can
-     * be later today than the current time, and going through UTC would move
-     * every sale after 17:00 local onto the next day.
+     * the day boundary is written out explicitly, from local midnight up to the
+     * next local midnight. Do not "simplify" this to paid_at <= now(): the
+     * seeded rows can be later today than the current time, and going through
+     * UTC would move every sale after 17:00 local onto the next day.
      *
      * The range is half-open: from this midnight up to, but not including, the
      * next midnight. That has no edge to get wrong; ending at "23:59:59" would
