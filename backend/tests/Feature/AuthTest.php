@@ -70,6 +70,29 @@ class AuthTest extends TestCase
             ->assertJsonPath('errors.username.0', 'Username atau password salah.');
     }
 
+    public function test_login_is_rate_limited_after_five_attempts(): void
+    {
+        $this->createCashier();
+
+        // The cache store is "array" in phpunit.xml and is rebuilt for every
+        // test, so these attempts do not use up the budget of other tests.
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->postJson('/api/login', ['username' => 'kasir', 'password' => 'salah'])
+                ->assertStatus(422);
+        }
+
+        $this->postJson('/api/login', ['username' => 'kasir', 'password' => 'salah'])
+            ->assertStatus(429);
+    }
+
+    public function test_login_rejects_non_text_input_in_indonesian(): void
+    {
+        $this->postJson('/api/login', ['username' => ['x'], 'password' => ['y']])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.username.0', 'Username harus berupa teks.')
+            ->assertJsonPath('errors.password.0', 'Password harus berupa teks.');
+    }
+
     public function test_logout_revokes_the_current_token(): void
     {
         $this->createCashier();

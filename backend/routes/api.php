@@ -5,7 +5,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // Public: no token needed, this is how the app gets one.
-Route::post('/login', [AuthController::class, 'login']);
+// throttle:5,1 allows 5 attempts per minute, so passwords cannot be guessed in a fast loop.
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 
 // Protected: the request must carry "Authorization: Bearer <token>".
 // Add every route that needs a logged-in cashier inside this group.

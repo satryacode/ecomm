@@ -24,7 +24,9 @@ class LoginRequest extends FormRequest
     {
         return [
             'username.required' => 'Username wajib diisi.',
+            'username.string' => 'Username harus berupa teks.',
             'password.required' => 'Password wajib diisi.',
+            'password.string' => 'Password harus berupa teks.',
         ];
     }
 }
