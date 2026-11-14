@@ -653,6 +653,8 @@ expects `'Habis'` on screen, no `'Sisa 0'`, and that tapping does nothing.
 
 A `StatefulWidget`, so `initState` can call `context.read<CatalogViewModel>().loadMenuItems()`. A `DefaultTabController` with two tabs, `Makanan` and `Minuman`. `AppBar` title `Kasir Kantin`, with three actions: a refresh `IconButton` calling `loadMenuItems()`, an icon button to `Riwayat` (Task 8), and one to `Keluar` calling `AuthViewModel.logout()`. The refresh button is load-bearing, not decoration: it is the only way to see a stock change made outside the app, and reloading the browser page instead would drop the in-memory token and log the cashier out. Body: a `TabBarView` of two `GridView.builder`s using `SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 220, childAspectRatio: 0.95, ...)`, so a tablet shows the spec's 3–4 columns and a narrow Chrome window still works. `bottomNavigationBar: CartBar(...)`; tapping it pushes `CartView` (Task 6). While `isLoading` and the list is empty, a centred `CircularProgressIndicator`; when `errorMessage != null` and the list is empty, the message plus a `Coba lagi` button.
 
+A failure with items **already on screen** must not be silent. Show the message in a `SnackBar` instead, because the grid still holds readable data and replacing it with an error would throw away a working catalogue. Without this, the cashier taps the refresh button against a dead server, sees nothing change at all, and goes on selling against stock the app can no longer confirm — the one outcome the refresh button exists to prevent.
+
 Also register `ChangeNotifierProvider<CatalogViewModel>` in `main.dart` and replace Task 4's `'Katalog menyusul'` placeholder with `const CatalogView()`.
 
 - [ ] **Step 7: Run everything**
