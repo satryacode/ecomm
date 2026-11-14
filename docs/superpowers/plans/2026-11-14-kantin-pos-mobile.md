@@ -357,7 +357,22 @@ responds 422 with `{"message":"...","errors":{"items":["Stok Mie Ayam tidak cuku
 ```dart
 test('a 409 on complete surfaces the server sentence and the status code', () async { ... });
 ```
-responds 409 with `{"message":"Stok Mie Ayam tidak cukup. Pembayaran belum bisa diselesaikan.","items":[{"name":"Mie Ayam","requested":3,"available":2}]}` and asserts `message` is the server's sentence and `statusCode` is 409.
+responds 409 with `{"message":"Stok tidak cukup untuk Mie Ayam. Pembayaran belum bisa diselesaikan.","items":[{"name":"Mie Ayam","requested":3,"available":2}]}` and asserts `message` is the server's sentence and `statusCode` is 409. That wording is copied from `TransactionController::complete`, which builds it with `Arr::join` — it is `Stok tidak cukup untuk <names>.`, not `Stok <name> tidak cukup.` The latter belongs to the 422 from `store()`, which is a different sentence from a different endpoint.
+
+```dart
+test('a 429 from the login throttle is said in Indonesian', () async { ... });
+```
+responds 429 with `{"message":"Too Many Attempts."}` and asserts the thrown message is the project's own Indonesian sentence and contains neither `'Too Many'` nor `'Attempts'`.
+
+```dart
+test('a 404 does not show Laravel's model-not-found text', () async { ... });
+```
+responds 404 with `{"message":"No query results for model [App\\Models\\Transaction] 999."}` and asserts the thrown message contains neither `'App\\Models'` nor `'query results'`.
+
+```dart
+test('a 500 points the student at the server log instead of dumping it', () async { ... });
+```
+responds 500 with `{"message":"Stock update refused for menu item 3.","exception":"RuntimeException","file":"/app/Http/Controllers/TransactionController.php","line":180}` and asserts the thrown message contains `'artisan serve'` and contains neither `'RuntimeException'` nor `'.php'`.
 
 ```dart
 test('an unreachable server becomes a sentence naming lib/config.dart', () async { ... });
@@ -401,9 +416,14 @@ Both helpers end in one private `dynamic _readBody(http.Response response)` that
 2. the body is not valid JSON → throw `ApiException('Server mengirim respons yang tidak dikenali (HTTP <code>).', statusCode: code)`.
 3. status is 2xx → return the decoded body.
 4. status is 401 → throw the session-ended sentence.
-5. the decoded body has an `errors` map → flatten every list inside it, in order, and join with `'\n'`; throw that. **Never read the top-level `message` when `errors` is present.**
-6. the decoded body has a `message` string → throw it, with the status code.
-7. otherwise → throw `ApiException('Terjadi kesalahan di server (HTTP <code>).', statusCode: code)`.
+5. status is 429 → throw `'Terlalu banyak percobaan. Tunggu satu menit, lalu coba lagi.'` The login route carries `throttle:5,1`, so the sixth wrong password answers `{"message":"Too Many Attempts."}` — English, from the framework, aimed at nobody. A cashier who mistypes a password must not meet it.
+6. status is 404 → throw `'Data yang diminta tidak ada di server.'` Laravel's own 404 body names the PHP model class, which is a stack trace in all but name.
+7. status is 5xx → throw `'Server sedang bermasalah (HTTP <code>). Cek terminal php artisan serve untuk detailnya.'` With `APP_DEBUG=true` a 500 body carries `exception`, `file`, `line` and `trace`; the cashier gets a readable sentence and the student gets told exactly where the real detail is.
+8. the decoded body has an `errors` map → flatten every list inside it, in order, and join with `'\n'`; throw that. **Never read the top-level `message` when `errors` is present.**
+9. the decoded body has a `message` string → throw it, with the status code. By this point the only statuses left are the ones this project's own controllers answer with their own Indonesian sentences — chiefly the 409 from `complete` and `cancel` — so passing the server's wording through is right here and wrong above.
+10. otherwise → throw `ApiException('Terjadi kesalahan di server (HTTP <code>).', statusCode: code)`.
+
+Rules 5 to 7 sit above rule 9 deliberately: every message Laravel itself generates is English, and every message this project's controllers generate is Indonesian. The status code is what separates them.
 
 Headers: `Accept: application/json` always, `Content-Type: application/json` on posts, and `Authorization: Bearer $token` whenever `token != null`.
 
@@ -740,7 +760,7 @@ the mock answers `POST /transactions/8/complete` with a `paid` transaction carry
 ```dart
 test('a 409 for short stock keeps the sale pending and shows the server sentence', () async { ... });
 ```
-the mock answers 409 with `{"message":"Stok Mie Ayam tidak cukup. Pembayaran belum bisa diselesaikan.","items":[...]}`; asserts `complete()` returned false, `transaction.isPending` is **still true**, and `errorMessage` is exactly the server's sentence. **This is Review Focus 3.**
+the mock answers 409 with `{"message":"Stok tidak cukup untuk Mie Ayam. Pembayaran belum bisa diselesaikan.","items":[...]}` — the exact wording `TransactionController::complete` builds with `Arr::join`; asserts `complete()` returned false, `transaction.isPending` is **still true**, and `errorMessage` is exactly the server's sentence. **This is Review Focus 3.**
 
 ```dart
 test('cancel turns the sale into a failed transaction', () async { ... });
