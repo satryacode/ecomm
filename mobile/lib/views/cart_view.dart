@@ -3,8 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../format.dart';
 import '../models/cart_line.dart';
-import '../models/transaction.dart';
 import '../viewmodels/catalog_view_model.dart';
+import 'payment_view.dart';
 
 class CartView extends StatelessWidget {
   const CartView({super.key});
@@ -126,18 +126,7 @@ class _PayBar extends StatelessWidget {
 
     // pushReplacement: the payment screen must have no back route to the cart.
     navigator.pushReplacement(
-      MaterialPageRoute(builder: (_) => _PaymentPlaceholder(transaction: transaction)),
+      MaterialPageRoute(builder: (_) => PaymentView(transaction: transaction)),
     );
-  }
-}
-
-class _PaymentPlaceholder extends StatelessWidget {
-  const _PaymentPlaceholder({required this.transaction});
-
-  final Transaction transaction;
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: Text('Pembayaran menyusul')));
   }
 }
