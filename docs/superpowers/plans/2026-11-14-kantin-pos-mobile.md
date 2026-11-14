@@ -902,6 +902,11 @@ test('a future date is allowed and simply comes back empty', () async { ... });
 test('an unreachable server sets a readable message and keeps the old summary', () async { ... });
 ```
 
+```dart
+test('a response that arrives after the date moved on is discarded', () async { ... });
+```
+hold the first request's response on a `Completer<http.Response>`; call `load()` without awaiting it; `await previousDay()`, answering that one immediately with the empty day; then complete the held response with the 92000 day. Assert `summary!.totalIncome` is 0 and `dateParam` is still the previous day — the superseded answer must not paint the screen. Every other test in this list awaits its calls in sequence, so no response ever arrives out of order and nothing else can catch a broken guard. Without this, deleting the `requestedDate` comparison leaves the whole suite green while a cashier tapping the arrow twice quickly reads one day's income under another day's date.
+
 - [ ] **Step 2: Run it and watch it fail**
 
 Run: `/c/src/flutter/bin/flutter test test/history_view_model_test.dart`
@@ -922,6 +927,8 @@ Empty state: `Belum ada transaksi berhasil pada tanggal ini.` Error state: the m
 - [ ] **Step 5: Write `views/widgets/transaction_detail_sheet.dart`**
 
 A `StatelessWidget` taking one `Transaction`: the id and time as a header, then one row per `TransactionItem` with the name, `<qty> × formatRupiah(price)` and the subtotal, then a `Total` row. This is spec §9.6 — the project's nested-JSON, one-to-many teaching example.
+
+The header's `#0037  13:42` form is the same one the list row uses, so it lives in one place: add `String formatTransactionTitle(Transaction tx)` to `lib/format.dart` and call it from both. Writing it twice means writing the `paidAt!` safety comment twice too, and two copies of a reason are two chances for one of them to stop being true. Give it a test alongside the other format tests.
 
 - [ ] **Step 6: Run everything**
 
