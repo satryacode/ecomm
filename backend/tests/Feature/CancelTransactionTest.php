@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\TransactionController;
 use App\Models\MenuItem;
 use App\Models\Transaction;
 use App\Models\User;
@@ -91,6 +92,31 @@ class CancelTransactionTest extends TestCase
         $this->assertSame(Transaction::STATUS_PAID, $transaction->status);
         $this->assertNotNull($transaction->paid_at);
         $this->assertSame(13, $nasi->fresh()->stock);
+    }
+
+    public function test_cancel_refuses_when_the_transaction_was_paid_in_the_meantime(): void
+    {
+        $this->loginAsCashier();
+        $nasi = $this->nasiGoreng(15);
+        $id = $this->pendingTransaction([['menu_item_id' => $nasi->id, 'quantity' => 2]]);
+
+        // Route-model binding re-reads the row on every HTTP request, so the stale
+        // copy cannot be produced through the HTTP layer. Simulate the interleaving
+        // by calling the controller method with a copy loaded while still pending.
+        $stale = Transaction::find($id);
+        $this->assertSame(Transaction::STATUS_PENDING, $stale->status);
+
+        // complete() commits after the stale copy was read.
+        $this->postJson("/api/transactions/{$id}/complete")->assertOk();
+
+        $response = app(TransactionController::class)->cancel($stale);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame('Transaksi ini sudah selesai dibayar.', $response->getData()->message);
+
+        $transaction = Transaction::find($id);
+        $this->assertSame(Transaction::STATUS_PAID, $transaction->status);
+        $this->assertNotNull($transaction->paid_at);
     }
 
     public function test_requires_authentication(): void

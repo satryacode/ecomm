@@ -200,15 +200,26 @@ class TransactionController extends Controller
     public function cancel(Transaction $transaction): JsonResponse
     {
         // Only a pending transaction can be cancelled. This stops the cashier from
-        // un-selling a paid sale, and a double tap on Batal.
+        // un-selling a paid sale, and a double tap on Batal. It is the friendly,
+        // readable answer, but it reads a copy that may already be stale.
         if ($transaction->status !== Transaction::STATUS_PENDING) {
             return $this->notPendingResponse($transaction);
         }
 
-        // One row changes, so no DB::transaction is needed here.
-        $transaction->update(['status' => Transaction::STATUS_FAILED]);
+        // This is the check that cannot be raced. Selesai and Batal sit side by
+        // side, so complete() may commit between the check above and this write.
+        // The "status = pending" condition is part of the UPDATE itself, so the
+        // database decides in one step. One statement, one row: no DB::transaction
+        // and no lock needed. Zero rows changed means someone else got there first.
+        $changed = Transaction::where('id', $transaction->id)
+            ->where('status', Transaction::STATUS_PENDING)
+            ->update(['status' => Transaction::STATUS_FAILED]);
 
-        $transaction->load('items.menuItem');
+        if ($changed === 0) {
+            return $this->notPendingResponse($transaction->refresh());
+        }
+
+        $transaction->refresh()->load('items.menuItem');
 
         return (new TransactionResource($transaction))->response();
     }
