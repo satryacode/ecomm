@@ -725,10 +725,9 @@ class PaymentViewModel extends ChangeNotifier {
   Transaction transaction;          // replaced by the server's answer on success
   bool get isSubmitting;
   String? get errorMessage;
-  bool get errorIsStockConflict;    // true only when the server answered 409
+  int? get errorStatusCode;         // the server's status, or null if it never answered
   Future<bool> complete();          // true when the sale is now paid
   Future<bool> cancel();            // true when the sale is now failed
-  void clearError();
 }
 ```
 
@@ -798,7 +797,12 @@ test('an unreachable server during complete leaves the sale pending with a reada
 ```dart
 test('a connection failure is not reported as a stock conflict', () async { ... });
 ```
-the mock throws `http.ClientException`; asserts `complete()` returned false, `errorMessage` is the connection sentence naming `config.dart`, and **`errorIsStockConflict` is false**. Then run the 409 case and assert it is true. Without this the payment screen tells a cashier whose server is simply switched off that the kitchen has run out of food — a dialog that lies, in material students are meant to copy.
+the mock throws `http.ClientException`; asserts `complete()` returned false, `errorMessage` is the connection sentence naming `config.dart`, and **`errorStatusCode` is null** — the server never answered, so there is no status to report. Then run the 409 case and assert `errorStatusCode` is 409. Both halves matter: a field hardcoded either way passes one of them alone.
+
+```dart
+test('a second attempt clears the previous failure on the same screen', () async { ... });
+```
+on one `PaymentViewModel`, fail `complete()` with a 409, then let the next attempt fail with a connection error, and assert `errorStatusCode` is null the second time. The two halves of the test above use fresh view models, so nothing yet pins the reset — and a stale 409 left over from an earlier attempt is exactly how a cashier ends up reading the wrong explanation for the failure in front of them.
 
 - [ ] **Step 4: Run it and watch it fail**
 
@@ -819,9 +823,11 @@ Wrap the whole screen in a `PopScope(canPop: false)`, so the browser or Android 
 
 `Selesai`: on true, call `context.read<CatalogViewModel>().finishSale()` and `Navigator.pop()` back to the catalogue, then show a `SnackBar` reading `Transaksi selesai.`
 
-On false, `showDialog` with the `errorMessage` as content and one `Tutup` button, and **title the dialog from `errorIsStockConflict`**: `Stok tidak cukup` when it is true, `Transaksi belum selesai` otherwise. A failed `complete()` is not always a stock problem — the server may be switched off, or the request throttled — and titling a connection error `Stok tidak cukup` tells the cashier the kitchen ran out of food when it did not.
+On false, `showDialog` with **one fixed title, `Transaksi belum selesai`**, the `errorMessage` as content, and one `Tutup` button. The title must not name a cause, because the dialog cannot know it: `complete()` fails for a short stock, a switched-off server, a throttle, and — via `notPendingResponse` — a sale the server already completed under a timed-out request. All the message bodies say which, in Indonesian, already. A title that guesses will eventually sit above a body contradicting it, and in material students copy that is worse than a plain title.
 
-Also **only when `errorIsStockConflict` is true**, refresh the catalogue with `context.read<CatalogViewModel>().loadMenuItems()`: a 409 is the one case where the app knows its stock numbers are stale. There is nothing to re-fetch from a server that is not answering.
+Guard the content against null. `complete()` also returns false when the in-flight guard refuses a re-entrant press, and in that case there is no message: read `errorMessage` into a local, return early if it is null, and show the local. Two fingers landing on Selesai and Batal in the same pointer packet reach this path before the disabled state renders, which is exactly the double press the side-by-side layout invites.
+
+Refresh the catalogue with `context.read<CatalogViewModel>().loadMenuItems()` when `errorStatusCode == 409`, and only then. Both of the server's 409s mean the stock numbers on screen may be stale — one says another order took the stock, the other says this very sale already went through — so both deserve a refresh. There is nothing to re-fetch from a server that never answered.
 
 Either way, stay on the payment screen; the transaction is still `pending` and the cashier can still press Batal.
 
