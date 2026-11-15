@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- This app talks to a Laravel server over HTTP, so it needs the INTERNET
+         permission. `flutter create` only puts it in the debug and profile
+         manifests, so without this line a release build (flutter build apk
+         --release) fails every request with no clue pointing at the manifest.
+         See the root README for the Android step. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="kantin_pos"
         android:name="${applicationName}"

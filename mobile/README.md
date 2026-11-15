@@ -1,17 +1,21 @@
-# kantin_pos
+# kantin_pos — the Flutter half of the canteen POS
 
-A new Flutter project.
+This is the cashier app. It draws the screens and talks to the Laravel
+backend in `../backend`; it decides nothing about money or stock itself.
 
-## Getting Started
+**Everything you need is in the root [`../README.md`](../README.md):**
 
-This project is a starting point for a Flutter application.
+- how to install Flutter and run the app (and the server it needs),
+- the folder map of `lib/` and the three layering rules,
+- the two request traces — the press of **Bayar** and the press of
+  **Selesai** — where every box names a real file and method, so you can
+  Ctrl+click your way from the button to the database and back,
+- the API reference, and what the app does with each error the server sends.
 
-A few resources to get you started if this is your first Flutter project:
+Quick commands, from this directory:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+flutter run -d chrome   # the app (start the backend first)
+flutter test            # the test suite, no server needed
+flutter analyze         # the style checker
+```
