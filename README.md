@@ -72,6 +72,267 @@ Whenever you pull new commits, run this from `backend/`:
 
 Several migrations were amended in place during development instead of being added as new ones. A database created from an older checkout silently lacks the unique index on `transaction_items (transaction_id, menu_item_id)`, and plain `artisan migrate` reports "Nothing to migrate" because those migrations are already recorded as run. `migrate:fresh --seed` drops every table and rebuilds it, so it is the only safe way to catch up. It also resets stock and the sample transactions to their seeded values.
 
+## Flutter app setup (`mobile/`)
+
+The app is written in Flutter, Google's toolkit for building apps in the Dart language. You do not need to know Flutter beforehand: the folder map and the two traces below show where every piece lives. It runs on Chrome, an Android emulator, or a real tablet. Do the **Backend setup** first and leave `artisan serve` running, because the app has nothing to show without the API.
+
+1. Install Flutter (https://docs.flutter.dev/install) and check it with `flutter doctor`. This project was built with Flutter 3.50.0 / Dart 3.14.0.
+
+   **If `flutter` is "command not found", spell out the full path, the same way this README spells out XAMPP's PHP.** For example, if Flutter was unpacked to `C:\src\flutter`, then in Git Bash `flutter pub get` becomes `/c/src/flutter/bin/flutter pub get`. Every `flutter` command below can be written that way.
+2. Go into the app folder:
+   ```bash
+   cd mobile
+   ```
+3. Download the app's libraries (Flutter's equivalent of `composer install`):
+   ```bash
+   flutter pub get
+   ```
+4. Check the API address. It lives in exactly one place, `mobile/lib/config.dart`, as `baseUrl`. Pick the value for where the app runs:
+
+   | Where the app runs | `baseUrl` |
+   |---|---|
+   | Chrome on the same PC as XAMPP | `http://localhost:8000/api` |
+   | Android emulator | `http://10.0.2.2:8000/api` |
+   | Physical tablet on the same Wi-Fi | `http://<PC's LAN IP>:8000/api` |
+
+   The file ships with the Chrome value, so for the quickest proof you change nothing. (`10.0.2.2` is the emulator's name for "the PC that is running me"; inside the emulator, `localhost` would mean the emulator itself.)
+5. Run it in Chrome, the quickest proof that everything is wired up:
+   ```bash
+   flutter run -d chrome
+   ```
+   Log in as `kasir` / `kasir123`. You should see the 22 menu items.
+
+Running on Android additionally needs a JDK and the Android SDK. They are deliberately **not** installed yet; Chrome is enough for everything in this README. Install them only when you want the emulator or a real tablet.
+
+To run the app's automated tests (61 tests in `mobile/test/`, no server needed) and the style checker:
+
+```bash
+flutter test
+flutter analyze
+```
+
+### Things that surprise students
+
+- **Import `material_ui`, not `flutter/material.dart`.** Flutter 3.50 moved its Material design library into a separate package, `package:material_ui/material_ui.dart`. It is a real dependency, listed in `mobile/pubspec.yaml`, and every file in `mobile/lib` and `mobile/test` imports it. The old `package:flutter/material.dart` still compiles, but it is marked deprecated, so `flutter analyze` reports `deprecated_member_use`. Older tutorials, and AI assistants trained on them, will tell you to type the old import: change it to the new one.
+- **The dependency list is deliberately tiny:** `flutter`, `material_ui`, `provider`, `http`, and nothing else. State management is `provider` plus Flutter's built-in `ChangeNotifier`; HTTP is the plain `http` package. There is no code generation, no `freezed`, no `dio`, no `get_it`. This is on purpose, so you can read every line of the app.
+- **The login lives in memory only.** The token is kept in a variable inside `ApiService` for as long as the app is running. There is no `shared_preferences` and no saved login, so reloading the browser tab (or restarting the app) means logging in again. This is a deliberate scope decision for a teaching project, not a bug.
+
+## What is in `mobile/lib`
+
+The app has four layers. Each one has a single job, and each one is **forbidden** from doing the job of another. When you are unsure where a new line of code goes, ask which job it is.
+
+```text
+mobile/lib/
+  main.dart                  Starts the app, creates the shared objects (ApiService and the
+                             view models) and decides: logged in -> catalogue, else -> login.
+  config.dart                The ONLY place the API address (baseUrl) is written.
+  format.dart                Small display helpers: rupiah ("Rp23.000"), dates, times.
+
+  models/                    LAYER 1: plain data. One class per kind of JSON the server sends.
+                             Forbidden: HTTP, screens, state.
+    menu_item.dart           One menu item: id, name, category, price, stock.
+    cart_line.dart           One row of the cart: a menu item and a quantity (never sent by
+                             the server).
+    transaction.dart         One sale: id, status, total, paid_at and its items.
+    transaction_item.dart    One line inside a sale (the "items" list in the JSON).
+    daily_summary.dart       The history payload: one day's income, count and sales.
+
+  services/                  LAYER 2: talking to the server.
+                             Forbidden: screens, state. The ONLY place HTTP is allowed.
+    api_service.dart         One method per endpoint. Adds the token. Turns every failure
+                             into an ApiException.
+    api_exception.dart       An error whose message is already a sentence the cashier can read.
+
+  viewmodels/                LAYER 3: the state a screen needs, and the app's rules.
+                             Forbidden: widgets, HTTP (they call ApiService instead).
+    auth_view_model.dart     Login / logout state.
+    catalog_view_model.dart  The menu, the cart, and checkout().
+    payment_view_model.dart  One pending sale, finished by complete() or cancel().
+    history_view_model.dart  The selected date and that day's summary.
+
+  views/                     LAYER 4: what the cashier sees and touches.
+                             Forbidden: business rules, HTTP, URLs. A view only shows state
+                             and calls view model methods.
+    login_view.dart          The login form.
+    catalog_view.dart        The menu grid, with the cart bar at the bottom.
+    cart_view.dart           The cart and the Bayar button.
+    payment_view.dart        The QR code with the Selesai and Batal buttons.
+    history_view.dart        Closing-time report for one date.
+    widgets/
+      menu_card.dart                  One tile in the menu grid.
+      cart_bar.dart                   The strip showing item count and total.
+      transaction_detail_sheet.dart   One sale in full, opened from the history list.
+```
+
+The three rules, one line each: **no HTTP outside `services/`**, **no business rules in `views/`**, **no URL outside `config.dart`**. (The money rule goes one step further: the *total* is decided by the server, not by the app. See the trace below.)
+
+The one asset is `mobile/assets/qr_dummy.png`, the QR picture shown on the payment screen. Tests are in `mobile/test/` (9 files).
+
+## Following one request: the press of Bayar
+
+This is the most useful page in the project. Read it with the files open: every box names a real file and the real method inside it, so you can Ctrl+click from one box to the next in your editor. The top half of each diagram is the app (Dart), the middle is the server (PHP), and the bottom is the answer coming back to the app.
+
+```text
+ THE APP (Flutter / Dart)
+ ------------------------------------------------------------------------------------------
+ [1] mobile/lib/views/cart_view.dart
+     CartView -> _pay()            The cashier presses "Bayar".
+          |
+          v
+ [2] mobile/lib/viewmodels/catalog_view_model.dart
+     CatalogViewModel.checkout()   Refuses an empty cart or a double press. Sets isSubmitting
+          |                        = true, then notifyListeners() so the button shows a spinner.
+          v
+ [3] mobile/lib/services/api_service.dart
+     ApiService.createTransaction(lines)
+          |                        Sends ONLY ids and quantities. No price, no total.
+          |    -> _post('/transactions', ...) -> _headers(hasBody: true)
+          |                        *** TOKEN IS ATTACHED HERE ***  This one helper is the only
+          |                        place "Authorization: Bearer <token>" is written in the app.
+          |
+          |  POST http://localhost:8000/api/transactions        (baseUrl from config.dart)
+          |  Authorization: Bearer 1|dC9jD07E...
+          |  {"items":[{"menu_item_id":1,"quantity":2},{"menu_item_id":13,"quantity":1}]}
+          v
+ ==========================================  network  =====================================
+ THE SERVER (Laravel / PHP)
+ ------------------------------------------------------------------------------------------
+ [4] backend/routes/api.php
+     Route::post('/transactions', [TransactionController::class, 'store'])
+          |                        The route sits inside Route::middleware('auth:sanctum').
+          v
+     auth:sanctum                  Looks the token up. Missing or revoked token -> 401, and the
+          |                        request stops here. The controller never runs.
+          v
+ [5] backend/app/Http/Requests/StoreTransactionRequest.php
+     rules()                       Is the cart well formed? "items" present, each menu_item_id
+          |                        exists, quantity >= 1. If not -> 422 with Indonesian messages.
+          v
+ [6] backend/app/Http/Controllers/TransactionController.php
+     store()
+       a. merge duplicate lines into one quantity per menu item
+       b. read the menu items:  MenuItem::whereIn(...)        <- backend/app/Models/MenuItem.php
+                                (SELECT from menu_items)
+       c. stock check: asking for more than is in stock -> 422, nothing is created
+       d. *** THE SERVER COMPUTES THE MONEY HERE ***
+          price    = the price in the menu_items row     (never the app's number)
+          subtotal = price x quantity,  total = sum of subtotals
+       e. DB::transaction( ... )   header and lines are saved together, or not at all:
+            Transaction::create(['total' => ...])   INSERT INTO transactions
+                                                    <- backend/app/Models/Transaction.php
+            $transaction->items()->create($line)    INSERT INTO transaction_items (one per line)
+                                                    <- backend/app/Models/TransactionItem.php
+          |                        status starts as "pending". Stock is NOT touched yet.
+          v
+ [7] backend/app/Http/Resources/TransactionResource.php
+     toArray()                     Turns the saved rows into JSON (adds each item's name).
+          |
+          |  201 Created
+          |  {"data":{"id":8,"status":"pending","total":23000,"paid_at":null,"items":[...]}}
+          v
+ ==========================================  network  =====================================
+ BACK IN THE APP
+ ------------------------------------------------------------------------------------------
+ [3] ApiService._readBody() then Transaction.fromJson(body['data'])
+          |                        mobile/lib/models/transaction.dart. JSON text becomes a
+          |                        Dart object. Any error code becomes an ApiException instead.
+          v
+ [2] CatalogViewModel.checkout()   returns the Transaction. In its finally block: isSubmitting
+          |                        = false, then notifyListeners().
+          |                        *** notifyListeners() IS WHAT MAKES THE SCREEN CHANGE ***
+          |                        It tells every widget listening (through provider) "my state
+          |                        changed, rebuild". Here that turns the spinner back into the
+          |                        word "Bayar". Without that call the screen would not move.
+          v
+ [1] CartView._pay()               Receives the Transaction and calls
+          |                        navigator.pushReplacement(PaymentView(transaction: ...)).
+          |                        Moving to another screen is an explicit Navigator call,
+          |                        not something notifyListeners() does.
+          v
+ [8] mobile/lib/views/payment_view.dart
+     PaymentView                   Creates its own PaymentViewModel around the Transaction,
+                                   draws the total from the server (formatRupiah) and the QR
+                                   picture assets/qr_dummy.png. Buttons: Selesai and Batal.
+```
+
+Three places where students most often get lost:
+
+1. **Where the token is attached:** `ApiService._headers(hasBody:)` in box [3]. No other file in the app touches the token. If a request comes back `401`, look here first, then check that you logged in.
+2. **Where the money is computed:** box [6] step d, on the server. The app sends only `menu_item_id` and `quantity`; even if someone edited the app to send `"price": 1`, `store()` would never read it. The app shows the total it receives back.
+3. **Where `notifyListeners()` changes the screen:** box [2]. A view model never draws anything; it changes a variable and calls `notifyListeners()`. Widgets that read it through `provider` (`context.watch` or `Consumer`) rebuild themselves in response. If you change state and forget this call, the data is right but the screen stays old.
+
+## Following Selesai: where the stock really goes down
+
+`Bayar` only creates a *pending* sale. The cashier presses `Selesai` after seeing the student pay, and that is where the project's one real business rule lives: **stock is checked again and deducted, under a lock, all or nothing.** Same reading style as above.
+
+```text
+ THE APP
+ ------------------------------------------------------------------------------------------
+ [1] mobile/lib/views/payment_view.dart
+     PaymentView -> _complete()    The cashier presses "Selesai".
+          |
+          v
+ [2] mobile/lib/viewmodels/payment_view_model.dart
+     PaymentViewModel.complete() -> _submit()
+          |                        One isSubmitting flag guards both buttons. notifyListeners()
+          |                        shows the spinner on Selesai.
+          v
+ [3] mobile/lib/services/api_service.dart
+     ApiService.completeTransaction(id)
+          |                        _post('/transactions/$id/complete'), same token header
+          |  POST http://localhost:8000/api/transactions/8/complete        (no body needed)
+          v
+ ==========================================  network  =====================================
+ THE SERVER
+ ------------------------------------------------------------------------------------------
+ [4] backend/routes/api.php
+     Route::post('/transactions/{transaction}/complete', [TransactionController::class, 'complete'])
+          |                        auth:sanctum again; Laravel also loads Transaction 8 for us.
+          v
+ [5] backend/app/Http/Controllers/TransactionController.php
+     complete()
+       Step 1  quick look: not "pending" any more? -> 409 "sudah selesai dibayar"
+       Step 2  DB::transaction( ... )      everything below succeeds together or not at all
+          Transaction::lockForUpdate()->findOrFail(id)
+              SELECT ... FOR UPDATE on the transaction. A second press on Selesai WAITS here,
+              then sees "paid" and is refused. This stops a double tap taking stock twice.
+          MenuItem::whereIn(...)->lockForUpdate()->get()
+              SELECT ... FOR UPDATE on every menu item in the sale. Nobody else can change
+              their stock while we look at it.
+          check EVERY item: quantity > stock for any of them?
+              yes -> change nothing, answer 409 with the list of short items
+          *** THE ONE REAL BUSINESS RULE: stock only ever goes down here ***
+          MenuItem::where('id', ..)->where('stock', '>=', qty)->decrement('stock', qty)
+              UPDATE menu_items SET stock = stock - qty WHERE id = .. AND stock >= qty
+              (model: backend/app/Models/MenuItem.php)
+          $locked->update(['status' => 'paid', 'paid_at' => now()])
+              UPDATE transactions SET status = 'paid', paid_at = ...
+              (model: backend/app/Models/Transaction.php)
+       Step 3  report: success -> 200, not pending -> 409, short stock -> 409 with items
+          |
+          v
+ [6] backend/app/Http/Resources/TransactionResource.php
+     toArray()                     the same JSON shape as before, now "status":"paid" and a
+          |                        real "paid_at".
+          |  200 OK {"data":{"id":8,"status":"paid", ... }}
+          v
+ ==========================================  network  =====================================
+ BACK IN THE APP
+ ------------------------------------------------------------------------------------------
+ [3] ApiService.completeTransaction()   -> Transaction.fromJson(body['data'])
+          |
+          v
+ [2] PaymentViewModel._submit()    Replaces its transaction with the paid one, then
+          |                        notifyListeners(). complete() returns true.
+          v
+ [1] PaymentView._complete()       true  -> catalog.finishSale() (clears the cart and reloads
+                                            the menu with GET /menu-items, so the smaller stock
+                                            shows), then navigator.pop() back to the catalogue
+                                            and a "Transaksi selesai." snackbar.
+                                   false -> stay on this screen and show a dialog with the
+                                            server's sentence (a 409 also reloads the menu).
+```
+
 ## API reference
 
 Base URL: `http://127.0.0.1:8000/api`. Send `Accept: application/json` and, for POST bodies, `Content-Type: application/json`. Money is an unsigned integer in rupiah. Every example below was captured with `curl` against a running `artisan serve` and the freshly seeded database (cashier `kasir` / `kasir123`; tokens are shortened here).
@@ -89,6 +350,8 @@ Base URL: `http://127.0.0.1:8000/api`. Send `Accept: application/json` and, for 
 "Token: yes" means the request must carry `Authorization: Bearer <token>`. Without a valid token the answer is `401 {"message":"Unauthenticated."}`.
 
 A transaction's `status` is `pending`, `paid` or `failed` (cancelled). Only `paid` transactions count towards history and income.
+
+**Note on the captured examples:** the JSON examples below for `POST /transactions`, `/complete`, `/cancel` and `GET /transactions` were captured before the `paid_at` field existed, so they do not show it. The real responses carry it: every transaction object has `id`, `status`, `total`, `paid_at` and `items`, where `paid_at` is an ISO 8601 timestamp once the sale is paid and `null` otherwise (the Bayar trace above shows it).
 
 ### POST /login
 
@@ -292,3 +555,11 @@ Every one of the 22 seeded items has stock above zero, so the catalogue's greyed
   ```
 
 Run `migrate:fresh --seed` to restore the original stock.
+
+## Replacing the QR image
+
+The payment screen shows `mobile/assets/qr_dummy.png`, a placeholder. Before real use, replace that file with the canteen's real QRIS image under the **same name**, then restart the app (assets are bundled when the app starts, so a hot reload will not pick it up).
+
+## Stock numbers versus sample sales
+
+The stock numbers in the seeder (for example Nasi Goreng 15) are the *current* stock. The sample transactions are historical records, so they do not take stock down a second time. Only a real `Selesai` press does, as the second trace shows.
