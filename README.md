@@ -104,7 +104,7 @@ The app is written in Flutter, Google's toolkit for building apps in the Dart la
 
 Running on Android additionally needs a JDK and the Android SDK. They are deliberately **not** installed yet; Chrome is enough for everything in this README. Install them only when you want the emulator or a real tablet.
 
-To run the app's automated tests (61 tests in `mobile/test/`, no server needed) and the style checker:
+To run the app's automated tests (66 tests in `mobile/test/`, no server needed) and the style checker:
 
 ```bash
 flutter test
@@ -164,9 +164,9 @@ mobile/lib/
       transaction_detail_sheet.dart   One sale in full, opened from the history list.
 ```
 
-The three rules, one line each: **no HTTP outside `services/`**, **no business rules in `views/`**, **no URL outside `config.dart`**. (The money rule goes one step further: the *total* is decided by the server, not by the app. See the trace below.)
+The three rules, one line each: **no HTTP outside `services/`**, **no business rules in `views/`**, **no server address outside `config.dart`**. (The endpoint *paths* — `/transactions`, `/menu-items` — do live in `api_service.dart`, next to the method that calls each one; it is the address of the server that has exactly one home. The money rule goes one step further: the *total* is decided by the server, not by the app. See the trace below.)
 
-The one asset is `mobile/assets/qr_dummy.png`, the QR picture shown on the payment screen. Tests are in `mobile/test/` (9 files).
+The one asset is `mobile/assets/qr_dummy.png`, the QR picture shown on the payment screen. Tests are in `mobile/test/` (10 files).
 
 ## Following one request: the press of Bayar
 
@@ -176,7 +176,8 @@ This is the most useful page in the project. Read it with the files open: every 
  THE APP (Flutter / Dart)
  ------------------------------------------------------------------------------------------
  [1] mobile/lib/views/cart_view.dart
-     CartView -> _pay()            The cashier presses "Bayar".
+     _PayBar -> _pay()             The cashier presses "Bayar". _PayBar is the bottom bar
+          |                        widget inside cart_view.dart, not a file of its own.
           |
           v
  [2] mobile/lib/viewmodels/catalog_view_model.dart
@@ -327,12 +328,17 @@ Three places where students most often get lost:
  [2] PaymentViewModel._submit()    Replaces its transaction with the paid one, then
           |                        notifyListeners(). complete() returns true.
           v
- [1] PaymentView._complete()       true  -> catalog.finishSale() (clears the cart and reloads
+ [1] PaymentView._complete()       true  -> _endSale(): navigator.pop() back to the catalogue
+                                            with a "Transaksi selesai." snackbar, then
+                                            catalog.finishSale() (clears the cart and reloads
                                             the menu with GET /menu-items, so the smaller stock
-                                            shows), then navigator.pop() back to the catalogue
-                                            and a "Transaksi selesai." snackbar.
+                                            shows). A failed reload gets its own snackbar.
                                    false -> stay on this screen and show a dialog with the
-                                            server's sentence (a 409 also reloads the menu).
+                                            server's sentence (a 409 also reloads the menu),
+                                            because the sale is still pending and Batal has to
+                                            stay available. The one exception is a 401: the
+                                            token is dead, so _endSession() unwinds to the
+                                            login screen instead of waiting here forever.
 ```
 
 ## API reference
@@ -544,7 +550,7 @@ Validation failures return 422 with both a top-level `message` and an `errors` o
  "errors":{"items.0.menu_item_id":["Menu tidak ditemukan."],"items.0.quantity":["Jumlah minimal 1."]}}
 ```
 
-The `errors` entries are fully Indonesian and safe to show to a cashier; the `(and 1 more error)` suffix is English. The same applies to the empty-cart case (`errors.items`) and to the over-stock error shown above. The 401 body (`Unauthenticated.`) is also English, so the app should handle a 401 by returning to the login screen rather than displaying that text.
+The `errors` entries are fully Indonesian and safe to show to a cashier; the `(and 1 more error)` suffix is English. The same applies to the empty-cart case (`errors.items`) and to the over-stock error shown above. The 401 body (`Unauthenticated.`) is also English, so the app never shows it: `ApiService._readBody` answers a 401 with its own sentence (`Sesi Anda sudah berakhir. Silakan login lagi.`), and the payment screen — which has no back button — calls `AuthViewModel.endSession()` on a 401, which drops the session and brings the login screen back.
 
 ## Seeing the sold-out state ("Habis")
 
@@ -560,7 +566,7 @@ Run `migrate:fresh --seed` to restore the original stock.
 
 ## Replacing the QR image
 
-The payment screen shows `mobile/assets/qr_dummy.png`, a placeholder. Before real use, replace that file with the canteen's real QRIS image under the **same name**, then restart the app (assets are bundled when the app starts, so a hot reload will not pick it up).
+The payment screen shows `mobile/assets/qr_dummy.png`, a placeholder. Before real use, replace that file with the canteen's real QRIS image under the **same name**, then stop and restart `flutter run` (assets are bundled at **build** time, so a hot reload will not pick up a new file — the running app is still serving the bundle it was built with).
 
 ## Stock numbers versus sample sales
 
