@@ -156,7 +156,7 @@ mobile/lib/
     login_view.dart          The login form.
     catalog_view.dart        The menu grid, with the cart bar at the bottom.
     cart_view.dart           The cart and the Bayar button.
-    payment_view.dart        The QR code with the Selesai and Batal buttons.
+    payment_view.dart        The QR code, with Selesai, Ubah pesanan and Batal.
     history_view.dart        Closing-time report for one date.
     widgets/
       menu_card.dart                  One tile in the menu grid.
@@ -248,14 +248,17 @@ This is the most useful page in the project. Read it with the files open: every 
           |                        word "Bayar". It does not open another screen (see [1]).
           v
  [1] _PayBar -> _pay()             Receives the Transaction and calls
-          |                        navigator.pushReplacement(PaymentView(transaction: ...)).
+          |                        navigator.push(PaymentView(transaction: ...)).
           |                        Moving to another screen is an explicit Navigator call,
           |                        not something notifyListeners() does.
+          |                        push, not pushReplacement: the cart stays underneath so
+          |                        "Ubah pesanan" can come back to it.
           v
  [8] mobile/lib/views/payment_view.dart
      PaymentView                   Creates its own PaymentViewModel around the Transaction,
                                    draws the total from the server (formatRupiah) and the QR
-                                   picture assets/qr_dummy.png. Buttons: Selesai and Batal.
+                                   picture assets/qr_dummy.png. Three buttons: Selesai,
+                                   Ubah pesanan, Batal.
 ```
 
 Three places where students most often get lost:
@@ -328,8 +331,8 @@ Three places where students most often get lost:
  [2] PaymentViewModel._submit()    Replaces its transaction with the paid one, then
           |                        notifyListeners(). complete() returns true.
           v
- [1] PaymentView._complete()       true  -> _endSale(): navigator.pop() back to the catalogue
-                                            with a "Transaksi selesai." snackbar, then
+ [1] PaymentView._complete()       true  -> _endSale(): navigator.popUntil() back to the
+                                            catalogue with a "Transaksi selesai." snackbar, then
                                             catalog.finishSale() (clears the cart and reloads
                                             the menu with GET /menu-items, so the smaller stock
                                             shows). A failed reload gets its own snackbar.
@@ -340,6 +343,36 @@ Three places where students most often get lost:
                                             token is dead, so _endSession() unwinds to the
                                             login screen instead of waiting here forever.
 ```
+
+## The third button: Ubah pesanan
+
+The student says "add one more" when the QR is already on screen, or the cashier typed 2 where they meant 1. Without a way back, the only exit is Batal — which ends the sale *and* empties the cart, so the whole order has to be rung again.
+
+**Ubah pesanan** calls exactly the same endpoint as Batal, `POST /transactions/{id}/cancel`. The server cannot tell the two buttons apart, and does not need to: the sale becomes `failed` and is kept either way. The whole difference lives in the app:
+
+| | Batal | Ubah pesanan |
+|---|---|---|
+| Transaction on the server | `failed`, kept | `failed`, kept |
+| Stock | untouched | untouched |
+| The cart | emptied | **kept** |
+| Where the cashier lands | catalogue | **the cart** |
+| Stock re-read first | yes (`finishSale`) | yes (`loadMenuItems`) |
+
+That is worth sitting with for a moment, because it is the clearest example in the project of a rule the spec insists on: **the server owns what is true, the app owns what the cashier sees.** One HTTP call, two behaviours, no new endpoint.
+
+Pressing Bayar again creates a **new** transaction with a **new id**. A sale is never edited in place.
+
+Two consequences worth knowing:
+
+- **The stock is re-read before the cashier edits.** `loadMenuItems()` runs `_syncCartWithStock()`, which re-points every cart line at the fresh menu row and clamps any quantity that is now above stock. So if someone sold the kitchen down while this sale sat on the QR screen, the order shrinks to what can actually be filled — and the cashier sees that on the cart screen, instead of finding out at Selesai.
+- **Every press leaves a `failed` row.** Edit three times and the day's data holds three `failed` rows and one `paid`. So `failed` no longer means only "the student did not pay"; it also means "the cashier fixed the order". That is a deliberate trade the project owner made — a noisy trail beats an order change that was never recorded. Remember it when tracing a till difference. (`failed` rows never appear in Riwayat, so the history screen is unaffected.)
+
+Two failures are handled differently from the normal path, both for the same reason — there is no back button here, so a button that does nothing would trap the cashier:
+
+- **409** means the sale is no longer `pending`: the server has already paid or already cancelled it. There is no order left to edit, so the sale is closed out and the cart is emptied. Editing an order whose money is already in is how a till ends the day short.
+- **401** means the token is dead, so the app returns to the login screen.
+
+Any other failure — a 500, a dead network — may well have left the sale `pending`, so the screen stays put and the cashier can try again.
 
 ## API reference
 
