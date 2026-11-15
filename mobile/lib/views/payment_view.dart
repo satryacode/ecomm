@@ -215,11 +215,17 @@ class _PaymentViewState extends State<PaymentView> {
     // SnackBar, same reason as catalog_view.dart's _refresh().
     final failure = catalog.errorMessage;
     if (failure != null) {
-      // Take the "sale is done" message away first, because a SnackBar shown
-      // while another is visible waits in a queue, and this is the one the
-      // cashier needs to read now.
+      // Replace the outcome message rather than queueing behind it: a SnackBar
+      // shown while another is already visible waits for that one to time out,
+      // about four seconds, by which time the cashier has looked away. But the
+      // outcome still matters - the sale really did end - so this says both
+      // facts in one line instead of losing one of them.
       messenger.removeCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(failure)));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('$message Stok di layar mungkin sudah usang: $failure'),
+        ),
+      );
     }
   }
 

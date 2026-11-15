@@ -3,7 +3,8 @@
          permission. `flutter create` only puts it in the debug and profile
          manifests, so without this line a release build (flutter build apk
          --release) fails every request with no clue pointing at the manifest.
-         See the root README for the Android step. -->
+         Android itself is a later step; the root README verifies the app on
+         Chrome, which needs no permission at all. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="kantin_pos"

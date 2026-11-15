@@ -173,7 +173,43 @@ void main() {
     // cashier has to be told, or they keep selling against numbers the app
     // can no longer confirm.
     expect(find.byType(CatalogView), findsOneWidget);
+    // Both facts in one SnackBar. Showing only the failure would leave the
+    // cashier unsure whether the sale went through; showing only the outcome
+    // is the bug this test exists for.
+    expect(find.textContaining('Transaksi selesai.'), findsOneWidget);
     expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
+  });
+
+  testWidgets('a non-409 failure on Batal keeps the payment screen',
+      (tester) async {
+    final api = _api((path) {
+      if (path.endsWith('/login')) {
+        return http.Response(_loginJson, 200, headers: _jsonHeaders);
+      }
+      if (path.endsWith('/menu-items')) {
+        return http.Response(_menuJson, 200, headers: _jsonHeaders);
+      }
+      if (path.endsWith('/cancel')) {
+        return http.Response('{"message":"boom"}', 500, headers: _jsonHeaders);
+      }
+      return http.Response('{}', 500, headers: _jsonHeaders);
+    });
+    final auth = AuthViewModel(api);
+    final catalog = CatalogViewModel(api);
+
+    await _openPayment(tester, api, auth, catalog);
+
+    // This is what makes the 409 escape a decision rather than an accident. A
+    // 500 or a dead network may well have left the sale `pending` on the
+    // server, so leaving would strand it and throw the cart away. Only the
+    // 409 - which can only mean the sale is already over - may close this
+    // screen. Without this test, "pop on any error" would pass just as well.
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PaymentView), findsOneWidget);
+    expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
+    expect(catalog.cartItemCount, 1);
   });
 
   testWidgets('a 401 on Selesai falls back to the login screen',
@@ -203,6 +239,9 @@ void main() {
     expect(find.byType(PaymentView), findsNothing);
     expect(find.byType(LoginView), findsOneWidget);
     expect(auth.isLoggedIn, isFalse);
+    // The dead token must not survive into the next login, or the first
+    // request after logging in again would carry it and fail the same way.
+    expect(api.token, isNull);
     expect(
       find.text('Sesi Anda sudah berakhir. Silakan login lagi.'),
       findsOneWidget,
@@ -234,5 +273,6 @@ void main() {
     expect(find.byType(PaymentView), findsNothing);
     expect(find.byType(LoginView), findsOneWidget);
     expect(auth.isLoggedIn, isFalse);
+    expect(api.token, isNull);
   });
 }

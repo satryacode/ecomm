@@ -247,7 +247,7 @@ This is the most useful page in the project. Read it with the files open: every 
           |                        changed, rebuild". Here that turns the spinner back into the
           |                        word "Bayar". It does not open another screen (see [1]).
           v
- [1] CartView._pay()               Receives the Transaction and calls
+ [1] _PayBar -> _pay()             Receives the Transaction and calls
           |                        navigator.pushReplacement(PaymentView(transaction: ...)).
           |                        Moving to another screen is an explicit Navigator call,
           |                        not something notifyListeners() does.
@@ -260,7 +260,7 @@ This is the most useful page in the project. Read it with the files open: every 
 
 Three places where students most often get lost:
 
-1. **Where the token is attached:** `ApiService._headers(hasBody:)` in box [3]. No other file in the app touches the token. If a request comes back `401`, look here first, then check that you logged in.
+1. **Where the token is attached:** `ApiService._headers(hasBody:)` in box [3]. It is the only place a request is given the token. Two other lines own its lifetime, both deliberate: `ApiService.login()` stores it, and `AuthViewModel.endSession()` clears it when the server answers `401`. If a request comes back `401`, look here first, then check that you logged in.
 2. **Where the money is computed:** box [6] step d, on the server. The app sends only `menu_item_id` and `quantity`; even if someone edited the app to send `"price": 1`, `store()` would never read it. The app shows the total it receives back.
 3. **Where `notifyListeners()` redraws the screen, and where it does not:** box [2]. A view model never draws anything; it changes a variable and calls `notifyListeners()`. Widgets that subscribe to it through `provider` rebuild themselves in response: `context.watch` rebuilds the whole widget that calls it, while `Consumer` rebuilds only the part you wrap in it. That redraws widgets that are *already on screen*, here the Bayar button. Moving to a *different* screen is a separate mechanism, a `Navigator` call (box [1]). If you change state and forget `notifyListeners()`, the data is right but the screen stays old; if a screen fails to open, look for the `Navigator` call, not for `notifyListeners()`.
 
