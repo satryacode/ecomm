@@ -113,7 +113,7 @@ class _PaymentViewState extends State<PaymentView> {
     if (!context.mounted) return;
 
     if (paid) {
-      _endSale(catalog, navigator, messenger, 'Transaksi selesai.');
+      await _endSale(catalog, navigator, messenger, 'Transaksi selesai.');
       return;
     }
 
@@ -162,7 +162,7 @@ class _PaymentViewState extends State<PaymentView> {
     if (!context.mounted) return;
 
     if (cancelled) {
-      _endSale(catalog, navigator, messenger, 'Transaksi dibatalkan.');
+      await _endSale(catalog, navigator, messenger, 'Transaksi dibatalkan.');
       return;
     }
 
@@ -183,7 +183,7 @@ class _PaymentViewState extends State<PaymentView> {
     // with no working button and no back arrow. Report what the server said
     // and end the sale instead.
     if (payment.errorStatusCode == 409) {
-      _endSale(catalog, navigator, messenger, message);
+      await _endSale(catalog, navigator, messenger, message);
       return;
     }
 
@@ -194,15 +194,33 @@ class _PaymentViewState extends State<PaymentView> {
 
   /// The sale is over, however it ended: empty the cart, reload the stock it
   /// used up, and go back to the catalogue with [message].
-  void _endSale(
+  ///
+  /// The pop comes before the reload so a dead server cannot hold the cashier
+  /// on this screen for the ten seconds the request takes to time out.
+  Future<void> _endSale(
     CatalogViewModel catalog,
     NavigatorState navigator,
     ScaffoldMessengerState messenger,
     String message,
-  ) {
-    catalog.finishSale();
+  ) async {
     navigator.pop();
     messenger.showSnackBar(SnackBar(content: Text(message)));
+
+    await catalog.finishSale();
+
+    // The reload can fail, and the catalogue only shows its own error message
+    // when the grid is empty. Without this the cashier is returned to a
+    // catalogue still showing PRE-SALE stock with nothing saying the numbers
+    // can no longer be confirmed, and keeps selling against them. Same
+    // SnackBar, same reason as catalog_view.dart's _refresh().
+    final failure = catalog.errorMessage;
+    if (failure != null) {
+      // Take the "sale is done" message away first, because a SnackBar shown
+      // while another is visible waits in a queue, and this is the one the
+      // cashier needs to read now.
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text(failure)));
+    }
   }
 
   /// The token is dead, so nothing on this screen can succeed again. Pop the

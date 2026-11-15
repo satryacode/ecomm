@@ -38,6 +38,17 @@ final _notPendingJson = jsonEncode({
   'message': 'Transaksi ini sudah selesai dibayar.',
 });
 
+/// The server's answer to a successful Selesai: the sale is now paid.
+final _paidJson = jsonEncode({
+  'data': {
+    'id': 8,
+    'status': 'paid',
+    'total': 23000,
+    'paid_at': '2026-11-14T21:10:30+07:00',
+    'items': [],
+  },
+});
+
 /// What the backend answers when the token is gone, for example after a
 /// migrate:fresh --seed under a running app.
 final _unauthenticatedJson = jsonEncode({'message': 'Unauthenticated.'});
@@ -127,6 +138,42 @@ void main() {
     expect(find.byType(CatalogView), findsOneWidget);
     expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
     expect(catalog.cartItemCount, 0);
+  });
+
+  testWidgets('a completed sale whose reload fails says the stock is stale',
+      (tester) async {
+    var menuCalls = 0;
+    final api = _api((path) {
+      if (path.endsWith('/login')) {
+        return http.Response(_loginJson, 200, headers: _jsonHeaders);
+      }
+      if (path.endsWith('/menu-items')) {
+        menuCalls++;
+        // The first load fills the catalogue; the reload after the sale
+        // happens with the server already gone.
+        if (menuCalls == 1) {
+          return http.Response(_menuJson, 200, headers: _jsonHeaders);
+        }
+        return http.Response('{"message":"boom"}', 500, headers: _jsonHeaders);
+      }
+      if (path.endsWith('/complete')) {
+        return http.Response(_paidJson, 200, headers: _jsonHeaders);
+      }
+      return http.Response('{}', 500, headers: _jsonHeaders);
+    });
+    final auth = AuthViewModel(api);
+    final catalog = CatalogViewModel(api);
+
+    await _openPayment(tester, api, auth, catalog);
+
+    await tester.tap(find.text('Selesai'));
+    await tester.pumpAndSettle();
+
+    // Back on the catalogue, which is still showing pre-sale stock. The
+    // cashier has to be told, or they keep selling against numbers the app
+    // can no longer confirm.
+    expect(find.byType(CatalogView), findsOneWidget);
+    expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
   });
 
   testWidgets('a 401 on Selesai falls back to the login screen',
