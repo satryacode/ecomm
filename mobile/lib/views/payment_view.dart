@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../format.dart';
 import '../models/transaction.dart';
 import '../services/api_service.dart';
+import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/catalog_view_model.dart';
 import '../viewmodels/payment_view_model.dart';
 
@@ -96,6 +97,7 @@ class _PaymentViewState extends State<PaymentView> {
   Future<void> _complete(BuildContext context) async {
     final payment = context.read<PaymentViewModel>();
     final catalog = context.read<CatalogViewModel>();
+    final auth = context.read<AuthViewModel>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
@@ -111,19 +113,24 @@ class _PaymentViewState extends State<PaymentView> {
     if (!context.mounted) return;
 
     if (paid) {
-      catalog.finishSale();
-      navigator.pop();
-      messenger.showSnackBar(const SnackBar(content: Text('Transaksi selesai.')));
+      _endSale(catalog, navigator, messenger, 'Transaksi selesai.');
       return;
     }
 
-    // The sale is still pending, so stay on this screen: Batal is the only
-    // other way out, and it must remain available.
     // A null message means the press was refused as a double press, so there
     // is nothing to tell the cashier.
     final message = payment.errorMessage;
     if (message == null) return;
 
+    // A dead token cannot be retried, and this screen has no back button, so
+    // end the session instead of leaving the cashier with nothing that works.
+    if (payment.errorStatusCode == 401) {
+      _endSession(auth, navigator, messenger, message);
+      return;
+    }
+
+    // Anything else leaves the sale pending, so stay on this screen: Batal is
+    // the only other way out, and it must remain available.
     // Both of the server's 409s mean the stock on screen may be stale.
     if (payment.errorStatusCode == 409) catalog.loadMenuItems();
     await showDialog<void>(
@@ -144,6 +151,7 @@ class _PaymentViewState extends State<PaymentView> {
   Future<void> _cancel(BuildContext context) async {
     final payment = context.read<PaymentViewModel>();
     final catalog = context.read<CatalogViewModel>();
+    final auth = context.read<AuthViewModel>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
@@ -154,14 +162,62 @@ class _PaymentViewState extends State<PaymentView> {
     if (!context.mounted) return;
 
     if (cancelled) {
-      catalog.finishSale();
-      navigator.pop();
-      messenger.showSnackBar(const SnackBar(content: Text('Transaksi dibatalkan.')));
+      _endSale(catalog, navigator, messenger, 'Transaksi dibatalkan.');
       return;
     }
 
     final message = payment.errorMessage;
-    if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
+    if (message == null) return;
+
+    if (payment.errorStatusCode == 401) {
+      _endSession(auth, navigator, messenger, message);
+      return;
+    }
+
+    // cancel() answers 409 for exactly one reason: the sale is no longer
+    // pending, so the server has already paid it or already cancelled it.
+    // (TransactionController::cancel has no other 409 - the status check and
+    // the zero-rows branch of its guarded UPDATE both answer
+    // notPendingResponse.) The sale is over, and Selesai would answer 409 for
+    // the same reason, so staying here would leave the cashier on a screen
+    // with no working button and no back arrow. Report what the server said
+    // and end the sale instead.
+    if (payment.errorStatusCode == 409) {
+      _endSale(catalog, navigator, messenger, message);
+      return;
+    }
+
+    // Anything else - a server that never answered - may well have left the
+    // sale pending, so stay here and let the cashier try again.
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// The sale is over, however it ended: empty the cart, reload the stock it
+  /// used up, and go back to the catalogue with [message].
+  void _endSale(
+    CatalogViewModel catalog,
+    NavigatorState navigator,
+    ScaffoldMessengerState messenger,
+    String message,
+  ) {
+    catalog.finishSale();
+    navigator.pop();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// The token is dead, so nothing on this screen can succeed again. Pop the
+  /// pushed routes FIRST: main.dart swaps its `home` the moment isLoggedIn
+  /// flips, so without this pop the login screen would be swapped in
+  /// underneath while the payment screen stayed on top of it.
+  void _endSession(
+    AuthViewModel auth,
+    NavigatorState navigator,
+    ScaffoldMessengerState messenger,
+    String message,
+  ) {
+    navigator.popUntil((route) => route.isFirst);
+    auth.endSession();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 }
 

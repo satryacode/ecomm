@@ -52,4 +52,15 @@ class AuthViewModel extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Ends the session without asking the server, for when the server has
+  /// already said the token is dead (HTTP 401). There is nothing left to
+  /// revoke, so unlike [logout] this sends no request and cannot fail.
+  /// main.dart shows the login screen again as soon as [isLoggedIn] flips.
+  void endSession() {
+    _api.token = null;
+    _cashierName = null;
+    _errorMessage = null;
+    notifyListeners();
+  }
 }
