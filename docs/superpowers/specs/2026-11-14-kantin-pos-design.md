@@ -145,15 +145,33 @@ Stok membatasi secara keras:
    aplikasi ini.
 5. **Aplikasi tidak tahu apa pun soal uang yang masuk.** Konfirmasi
    sepenuhnya manual — kasir melihat siswa selesai bayar, lalu menekan
-   salah satu dari dua tombol:
+   salah satu dari tiga tombol:
    - **Selesai** → transaksi jadi **berhasil**, **stok tiap menu dipotong
      sesuai jumlah yang dibeli**, keranjang dikosongkan, kembali ke
      katalog.
+   - **Ubah pesanan** → transaksi jadi **gagal** (sama seperti Batal, dan
+     tetap tercatat), tapi **keranjang TIDAK dikosongkan** dan kasir
+     dibawa kembali ke layar keranjang, dengan **stok disegarkan dulu dari
+     server** supaya jumlah yang diubah diuji terhadap stok yang benar.
+     Menekan Bayar lagi membuat **transaksi baru dengan id baru**. Dipakai
+     saat kasir salah input jumlah, atau siswa bilang mau tambah satu
+     lagi setelah QR sudah tampil. Keputusan pemilik proyek: tanpa ini,
+     satu salah ketik memaksa seluruh pesanan diinput ulang.
    - **Batal** → transaksi jadi **gagal**. **Stok tidak berubah.**
      Transaksi **tetap tercatat di database sebagai gagal** — tidak
      dihapus. Ini keputusan eksplisit pemilik proyek: jejaknya disimpan,
      misalnya untuk ditelusuri kalau ada selisih uang. Dipakai saat saldo
-     e-wallet siswa kurang atau dia berubah pikiran.
+     e-wallet siswa kurang atau dia berubah pikiran. Keranjang
+     dikosongkan — meninggalkan layar pembayaran lewat Batal berarti
+     penjualan itu selesai.
+
+   **Konsekuensi yang disadari dari Ubah pesanan:** tiap penekanannya
+   melahirkan satu baris `gagal`. Kasir yang mengubah pesanan tiga kali
+   meninggalkan tiga baris `gagal` dan satu `berhasil`. Jadi `gagal`
+   tidak lagi hanya berarti "siswa batal bayar", tapi juga "kasir
+   memperbaiki pesanan". Ini harus diingat saat menelusuri selisih uang.
+   Keputusan pemilik proyek, diambil sadar: lebih baik jejaknya ramai
+   daripada ada perubahan pesanan yang tidak tercatat sama sekali.
 
 Siklus status transaksi: `menunggu bayar` → `berhasil` **atau** `gagal`.
 Stok hanya berubah pada transisi ke `berhasil`.
@@ -163,21 +181,33 @@ database ternyata sudah kurang dari yang dipesan — misalnya ada yang
 mengubah database langsung): server menolak, transaksi **tetap
 `menunggu bayar`**, stok tidak disentuh. Kasir melihat dialog yang bisa
 dibaca orang biasa yang menyebut menu dan stok sebenarnya, dan katalognya
-disegarkan. Dari situ kasir bisa menekan Batal, atau kembali ke keranjang
-untuk memperbaiki jumlah. Transaksi tidak pernah dipenuhi sebagian.
+disegarkan. Dari situ kasir bisa menekan **Batal**, atau **Ubah pesanan**
+untuk kembali ke keranjang dan memperbaiki jumlah — itulah tombol yang
+melayani jalur ini. Transaksi tidak pernah dipenuhi sebagian.
 Keputusan saya. Dengan satu kasir tunggal jalur ini praktis tidak
 terjadi, tapi aturannya harus ada supaya stok tidak mungkin minus — dan
 nilai ajarnya bagus: aturan bisnis ditegakkan di backend, validasi di
 Flutter cuma kenyamanan.
 
-**Keluar dari layar pembayaran:** tidak ada tombol kembali. **Batal
-adalah satu-satunya jalan keluar** selain Selesai, sesuai dua tombol yang
-kamu tetapkan. Kalau aplikasi mati atau server restart saat layar ini
-terbuka, baris `menunggu bayar` itu ditinggal begitu saja — tidak ada
-pembersihan terjadwal, dan baris itu tidak tampil di layar mana pun.
-Keranjang tidak dipulihkan; kasir mulai dari awal. Keputusan saya:
-pembersihan pending adalah mesin yang mengajarkan nol soal integrasi
-FE–BE.
+**Keluar dari layar pembayaran:** **tidak ada tombol kembali dan tidak ada
+gestur kembali.** Jalan keluarnya hanya tiga tombol di atas — Selesai,
+Ubah pesanan, Batal — dan ketiganya memberi tahu server lebih dulu, supaya
+tidak ada baris `menunggu bayar` yang ditinggalkan tanpa sengaja. Khusus
+Ubah pesanan, layar keranjang memang masih ada di bawah layar ini, tapi
+satu-satunya cara mencapainya tetap tombol itu.
+
+> Catatan revisi: versi pertama spec ini menulis "Batal adalah
+> satu-satunya jalan keluar" di paragraf ini, sementara paragraf tentang
+> kegagalan stok di atas menulis kasir bisa "kembali ke keranjang untuk
+> memperbaiki jumlah". Dua kalimat itu saling bertentangan. Pemilik
+> proyek menyelesaikannya ke arah yang kedua, dengan menambah tombol
+> **Ubah pesanan**.
+
+Kalau aplikasi mati atau server restart saat layar ini terbuka, baris
+`menunggu bayar` itu ditinggal begitu saja — tidak ada pembersihan
+terjadwal, dan baris itu tidak tampil di layar mana pun. Keranjang tidak
+dipulihkan; kasir mulai dari awal. Keputusan saya: pembersihan pending
+adalah mesin yang mengajarkan nol soal integrasi FE–BE.
 
 ### 6.5 Riwayat
 
@@ -371,10 +401,13 @@ dibantah:
    sesuai yang dibeli, dan transaksinya muncul di riwayat hari itu.
 3. Batal — transaksi tercatat gagal, stok tidak berubah, tidak muncul di
    daftar riwayat.
-4. Menu habis tidak bisa dipilih; jumlah tidak bisa melewati stok.
-5. Riwayat tanggal tertentu menampilkan total pemasukan dan jumlah
+4. Ubah pesanan — transaksi lama tercatat gagal, kasir kembali ke
+   keranjang dengan pesanan masih utuh, stok sudah disegarkan, dan Bayar
+   lagi menghasilkan transaksi dengan id baru.
+5. Menu habis tidak bisa dipilih; jumlah tidak bisa melewati stok.
+6. Riwayat tanggal tertentu menampilkan total pemasukan dan jumlah
    transaksi yang cocok dengan daftarnya.
-6. Diagram di README benar-benar cocok dengan nama file dan kelas di
+7. Diagram di README benar-benar cocok dengan nama file dan kelas di
    kode, sehingga bisa diikuti dengan Ctrl+klik.
 
 ---
