@@ -113,8 +113,8 @@ flutter analyze
 
 ### Things that surprise students
 
-- **Import `material_ui`, not `flutter/material.dart`.** Flutter 3.50 moved its Material design library into a separate package, `package:material_ui/material_ui.dart`. It is a real dependency, listed in `mobile/pubspec.yaml`, and every file in `mobile/lib` and `mobile/test` imports it. The old `package:flutter/material.dart` still compiles, but it is marked deprecated, so `flutter analyze` reports `deprecated_member_use`. Older tutorials, and AI assistants trained on them, will tell you to type the old import: change it to the new one.
-- **The dependency list is deliberately tiny:** `flutter`, `material_ui`, `provider`, `http`, and nothing else. State management is `provider` plus Flutter's built-in `ChangeNotifier`; HTTP is the plain `http` package. There is no code generation, no `freezed`, no `dio`, no `get_it`. This is on purpose, so you can read every line of the app.
+- **Import `material_ui`, not `flutter/material.dart`.** Flutter 3.50 moved its Material design library into a separate package, `package:material_ui/material_ui.dart`. It is a real dependency, listed in `mobile/pubspec.yaml`, and every file that draws UI imports it. Models, services and view models import no UI library at all, because of the layer rule in the folder map below: if a view model ever needs a `material_ui` import, a widget has leaked into layer 3. The old `package:flutter/material.dart` still compiles, but it is marked deprecated, so `flutter analyze` reports `deprecated_member_use`. Older tutorials, and AI assistants trained on them, will tell you to type the old import: change it to the new one.
+- **The dependency list is deliberately tiny:** `flutter`, `material_ui`, `provider`, `http`, and nothing else. State management is `provider` plus Flutter's built-in `ChangeNotifier` (a base class meaning "I changed, tell my listeners"; every view model here extends it); HTTP is the plain `http` package. There is no code generation, no `freezed`, no `dio`, no `get_it`. This is on purpose, so you can read every line of the app.
 - **The login lives in memory only.** The token is kept in a variable inside `ApiService` for as long as the app is running. There is no `shared_preferences` and no saved login, so reloading the browser tab (or restarting the app) means logging in again. This is a deliberate scope decision for a teaching project, not a bug.
 
 ## What is in `mobile/lib`
@@ -199,7 +199,9 @@ This is the most useful page in the project. Read it with the files open: every 
  ------------------------------------------------------------------------------------------
  [4] backend/routes/api.php
      Route::post('/transactions', [TransactionController::class, 'store'])
-          |                        The route sits inside Route::middleware('auth:sanctum').
+          |                        The route sits inside Route::middleware('auth:sanctum')
+          |                        (middleware = code that runs before the controller and can
+          |                        stop the request).
           v
      auth:sanctum                  Looks the token up. Missing or revoked token -> 401, and the
           |                        request stops here. The controller never runs.
@@ -239,10 +241,10 @@ This is the most useful page in the project. Read it with the files open: every 
           v
  [2] CatalogViewModel.checkout()   returns the Transaction. In its finally block: isSubmitting
           |                        = false, then notifyListeners().
-          |                        *** notifyListeners() IS WHAT MAKES THE SCREEN CHANGE ***
+          |                        *** notifyListeners() REDRAWS WIDGETS ALREADY ON SCREEN ***
           |                        It tells every widget listening (through provider) "my state
           |                        changed, rebuild". Here that turns the spinner back into the
-          |                        word "Bayar". Without that call the screen would not move.
+          |                        word "Bayar". It does not open another screen (see [1]).
           v
  [1] CartView._pay()               Receives the Transaction and calls
           |                        navigator.pushReplacement(PaymentView(transaction: ...)).
@@ -259,7 +261,7 @@ Three places where students most often get lost:
 
 1. **Where the token is attached:** `ApiService._headers(hasBody:)` in box [3]. No other file in the app touches the token. If a request comes back `401`, look here first, then check that you logged in.
 2. **Where the money is computed:** box [6] step d, on the server. The app sends only `menu_item_id` and `quantity`; even if someone edited the app to send `"price": 1`, `store()` would never read it. The app shows the total it receives back.
-3. **Where `notifyListeners()` changes the screen:** box [2]. A view model never draws anything; it changes a variable and calls `notifyListeners()`. Widgets that read it through `provider` (`context.watch` or `Consumer`) rebuild themselves in response. If you change state and forget this call, the data is right but the screen stays old.
+3. **Where `notifyListeners()` redraws the screen, and where it does not:** box [2]. A view model never draws anything; it changes a variable and calls `notifyListeners()`. Widgets that subscribe to it through `provider` rebuild themselves in response: `context.watch` rebuilds the whole widget that calls it, while `Consumer` rebuilds only the part you wrap in it. That redraws widgets that are *already on screen*, here the Bayar button. Moving to a *different* screen is a separate mechanism, a `Navigator` call (box [1]). If you change state and forget `notifyListeners()`, the data is right but the screen stays old; if a screen fails to open, look for the `Navigator` call, not for `notifyListeners()`.
 
 ## Following Selesai: where the stock really goes down
 
@@ -280,7 +282,7 @@ Three places where students most often get lost:
  [3] mobile/lib/services/api_service.dart
      ApiService.completeTransaction(id)
           |                        _post('/transactions/$id/complete'), same token header
-          |  POST http://localhost:8000/api/transactions/8/complete        (no body needed)
+          |  POST http://localhost:8000/api/transactions/8/complete        (body: an empty {})
           v
  ==========================================  network  =====================================
  THE SERVER
