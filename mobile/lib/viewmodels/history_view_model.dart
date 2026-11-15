@@ -12,6 +12,15 @@ class HistoryViewModel extends ChangeNotifier {
   final ApiService _api;
 
   DateTime _selectedDate;
+
+  // HistoryView creates this view model in ChangeNotifierProvider(create:),
+  // so provider disposes it when the screen pops - while load() may still be
+  // waiting on the server. notifyListeners() on a disposed ChangeNotifier
+  // throws in debug, so every notify here is guarded. The view models in
+  // main.dart need no such flag: they sit above MaterialApp and are never
+  // disposed while the app runs.
+  bool _disposed = false;
+
   bool _isLoading = false;
   String? _errorMessage;
   DailySummary? _summary;
@@ -26,11 +35,17 @@ class HistoryViewModel extends ChangeNotifier {
   /// The last day that loaded. A failed load leaves it untouched.
   DailySummary? get summary => _summary;
 
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   Future<void> load() async {
     final requestedDate = dateParam;
     _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
 
     try {
       final result = await _api.fetchHistory(requestedDate);
@@ -46,7 +61,7 @@ class HistoryViewModel extends ChangeNotifier {
       // Only the request for the date on screen may end the loading state.
       if (requestedDate == dateParam) {
         _isLoading = false;
-        notifyListeners();
+        if (!_disposed) notifyListeners();
       }
     }
   }

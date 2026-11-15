@@ -159,4 +159,22 @@ void main() {
     expect(history.summary!.transactionCount, 0);
     expect(history.isLoading, isFalse);
   });
+
+  test('a response that arrives after the screen closed raises nothing',
+      () async {
+    final held = Completer<http.Response>();
+    final history = _viewModel((request) => held.future);
+
+    // HistoryView creates this view model in ChangeNotifierProvider(create:),
+    // which disposes it when the screen pops. The cashier opening Riwayat on
+    // a dead server and pressing back before the 10s timeout is exactly this
+    // sequence: the request is still in flight when dispose() runs.
+    final pending = history.load(); // deliberately not awaited
+    history.dispose();
+    held.complete(http.Response(_day, 200, headers: _jsonHeaders));
+
+    // notifyListeners() on a disposed ChangeNotifier throws a FlutterError in
+    // debug, which is how every student runs this project.
+    await expectLater(pending, completes);
+  });
 }
