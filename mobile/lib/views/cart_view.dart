@@ -126,8 +126,12 @@ class _PayBar extends StatelessWidget {
       return;
     }
 
-    // pushReplacement: the payment screen must have no back route to the cart.
-    navigator.pushReplacement(
+    // push, not pushReplacement: the cart stays underneath so "Ubah pesanan"
+    // on the payment screen can come back to it with the order still in it.
+    // Nothing else can reach it - PopScope(canPop: false) over there blocks
+    // the back gesture and the browser's Back button, so the only way back to
+    // this screen is that one button.
+    navigator.push(
       MaterialPageRoute(builder: (_) => PaymentView(transaction: transaction)),
     );
   }
