@@ -29,3 +29,6 @@
 *.iml
 Thumbs.db
 Desktop.ini
+
+# Local scratch (rejected photo candidates, helper scripts)
+/.scratch/
