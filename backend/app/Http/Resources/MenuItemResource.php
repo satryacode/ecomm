@@ -16,6 +16,8 @@ class MenuItemResource extends JsonResource
             'category' => $this->category,
             'price' => $this->price,
             'stock' => $this->stock,
+            // Host comes from the request so a phone on the LAN gets a reachable URL (never asset()/APP_URL).
+            'image_url' => $this->image ? $request->getSchemeAndHttpHost().'/images/menu/'.$this->image : null,
         ];
     }
 }

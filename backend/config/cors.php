@@ -15,7 +15,7 @@ return [
     |
     */
 
-    'paths' => ['api/*'],
+    'paths' => ['api/*', 'images/*'],
 
     'allowed_methods' => ['*'],
 

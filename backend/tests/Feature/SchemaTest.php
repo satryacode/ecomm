@@ -8,6 +8,7 @@ use App\Models\TransactionItem;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class SchemaTest extends TestCase
@@ -83,5 +84,16 @@ class SchemaTest extends TestCase
 
         $this->assertDatabaseHas('users', ['id' => $user->id]);
         $this->assertNotNull($user->fresh()->username);
+    }
+
+    public function test_menu_items_has_a_nullable_image_column(): void
+    {
+        $this->assertTrue(Schema::hasColumn('menu_items', 'image'));
+
+        $item = MenuItem::create(['name' => 'Es Teh', 'category' => 'drink', 'price' => 5000, 'stock' => 1]);
+        $this->assertNull($item->fresh()->image);
+
+        $item->update(['image' => 'es-teh.jpg']);
+        $this->assertSame('es-teh.jpg', $item->fresh()->image);
     }
 }
