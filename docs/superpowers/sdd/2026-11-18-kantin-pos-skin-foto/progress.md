@@ -91,3 +91,4 @@ Final fix wave: complete (commits 6206c69..73b8ff2, scoped re-review: all addres
 Final verification at 73b8ff2: flutter analyze clean, flutter test 225 pass, backend artisan test 84 pass (504 assertions); Riwayat amounts re-checked in browser at 1280x800
 Minor (deferred): home_view.dart:166-169 comment "Nothing else leaves a pending sale" stale; Keluar/section buttons look enabled while ignored during Bayar
 Status: all 12 tasks complete. Branch not pushed, not merged. task.md kept.
+Owner approved (2026-11-28): task.md removed, main fast-forwarded to this branch.
