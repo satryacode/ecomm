@@ -64,3 +64,5 @@ Task 8: minor (deferred): Back on Katalog still leaves the app and drops token/c
 Task 9: complete (commits e780ac7..37ab72c, review clean)
 Task 9: minor (deferred): order list capped at 176px with no scroll cue; square QR box letterboxes a portrait QRIS poster (README note); payment page stacks below 1024 instead of narrow message (accepted)
 Ruling (Task 11): countdown state stays in the view model / above the LayoutBuilder so a resize cannot restart it — reviewer heads-up
+Task 10: complete (commits b5031ea..4d60708, review clean)
+Task 10: minor (deferred): clock counts callbacks not elapsed time (coalesced ticks after a stall/suspend let the QR outlive 60 s; timer.tick would fix); no view-model test calls cancel() inside onExpired (Task 11 widget tests cover the flow)
