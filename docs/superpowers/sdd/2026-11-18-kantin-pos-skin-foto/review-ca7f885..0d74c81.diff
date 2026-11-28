@@ -1,0 +1,239 @@
+# Review package: ca7f885..HEAD
+
+## Commits
+0d74c81 feat(backend): serve menu photos as image_url and allow CORS on /images
+
+## Files changed
+ backend/app/Http/Resources/MenuItemResource.php    |  2 ++
+ backend/app/Models/MenuItem.php                    |  2 +-
+ backend/config/cors.php                            |  2 +-
+ ..._11_18_100000_add_image_to_menu_items_table.php | 22 ++++++++++++++++
+ backend/tests/Feature/CorsTest.php                 | 15 +++++++++++
+ backend/tests/Feature/MenuItemTest.php             | 30 +++++++++++++++++++++-
+ backend/tests/Feature/SchemaTest.php               | 12 +++++++++
+ 7 files changed, 82 insertions(+), 3 deletions(-)
+
+## Diff
+diff --git a/backend/app/Http/Resources/MenuItemResource.php b/backend/app/Http/Resources/MenuItemResource.php
+index f93f56d..da22ee1 100644
+--- a/backend/app/Http/Resources/MenuItemResource.php
++++ b/backend/app/Http/Resources/MenuItemResource.php
+@@ -9,13 +9,15 @@ class MenuItemResource extends JsonResource
+ {
+     /** The fields the app needs to draw one card in the catalogue. */
+     public function toArray(Request $request): array
+     {
+         return [
+             'id' => $this->id,
+             'name' => $this->name,
+             'category' => $this->category,
+             'price' => $this->price,
+             'stock' => $this->stock,
++            // Host comes from the request so a phone on the LAN gets a reachable URL (never asset()/APP_URL).
++            'image_url' => $this->image ? $request->getSchemeAndHttpHost().'/images/menu/'.$this->image : null,
+         ];
+     }
+ }
+diff --git a/backend/app/Models/MenuItem.php b/backend/app/Models/MenuItem.php
+index 2411d2a..5fac145 100644
+--- a/backend/app/Models/MenuItem.php
++++ b/backend/app/Models/MenuItem.php
+@@ -1,18 +1,18 @@
+ <?php
+ 
+ namespace App\Models;
+ 
+ use Illuminate\Database\Eloquent\Model;
+ 
+ class MenuItem extends Model
+ {
+-    protected $fillable = ['name', 'category', 'price', 'stock'];
++    protected $fillable = ['name', 'category', 'price', 'stock', 'image'];
+ 
+     protected function casts(): array
+     {
+         return [
+             'price' => 'integer',
+             'stock' => 'integer',
+         ];
+     }
+ }
+diff --git a/backend/config/cors.php b/backend/config/cors.php
+index 558369d..ff375e5 100644
+--- a/backend/config/cors.php
++++ b/backend/config/cors.php
+@@ -8,21 +8,21 @@
+     |--------------------------------------------------------------------------
+     |
+     | Here you may configure your settings for cross-origin resource sharing
+     | or "CORS". This determines what cross-origin operations may execute
+     | in web browsers. You are free to adjust these settings as needed.
+     |
+     | To learn more: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+     |
+     */
+ 
+-    'paths' => ['api/*'],
++    'paths' => ['api/*', 'images/*'],
+ 
+     'allowed_methods' => ['*'],
+ 
+     'allowed_origins' => ['*'],
+ 
+     'allowed_origins_patterns' => [],
+ 
+     'allowed_headers' => ['*'],
+ 
+     'exposed_headers' => [],
+diff --git a/backend/database/migrations/2026_11_18_100000_add_image_to_menu_items_table.php b/backend/database/migrations/2026_11_18_100000_add_image_to_menu_items_table.php
+new file mode 100644
+index 0000000..dbad329
+--- /dev/null
++++ b/backend/database/migrations/2026_11_18_100000_add_image_to_menu_items_table.php
+@@ -0,0 +1,22 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::table('menu_items', function (Blueprint $table) {
++            $table->string('image')->nullable()->after('stock');
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::table('menu_items', function (Blueprint $table) {
++            $table->dropColumn('image');
++        });
++    }
++};
+diff --git a/backend/tests/Feature/CorsTest.php b/backend/tests/Feature/CorsTest.php
+new file mode 100644
+index 0000000..eb78ea8
+--- /dev/null
++++ b/backend/tests/Feature/CorsTest.php
+@@ -0,0 +1,15 @@
++<?php
++
++namespace Tests\Feature;
++
++use Tests\TestCase;
++
++class CorsTest extends TestCase
++{
++    public function test_images_path_carries_cors_headers(): void
++    {
++        $response = $this->get('/images/menu/x.jpg', ['Origin' => 'http://localhost:5173']);
++
++        $response->assertHeader('Access-Control-Allow-Origin', '*');
++    }
++}
+diff --git a/backend/tests/Feature/MenuItemTest.php b/backend/tests/Feature/MenuItemTest.php
+index 8eeec68..000e34e 100644
+--- a/backend/tests/Feature/MenuItemTest.php
++++ b/backend/tests/Feature/MenuItemTest.php
+@@ -34,20 +34,48 @@ public function test_index_returns_all_seeded_items_with_stock(): void
+         $response = $this->getJson('/api/menu-items');
+ 
+         $response->assertOk()
+             ->assertJsonCount(3, 'data')
+             ->assertJsonPath('data.0.name', 'Nasi Goreng')
+             ->assertJsonPath('data.0.category', 'food')
+             ->assertJsonPath('data.0.price', 10000)
+             ->assertJsonPath('data.0.stock', 15)
+             ->assertJsonPath('data.2.id', $soldOut->id)
+             ->assertJsonPath('data.2.stock', 0)
+-            ->assertJsonStructure(['data' => [['id', 'name', 'category', 'price', 'stock']]])
++            ->assertJsonStructure(['data' => [['id', 'name', 'category', 'price', 'stock', 'image_url']]])
+             ->assertJsonMissingPath('data.0.image')
+             ->assertJsonMissingPath('data.0.created_at');
+     }
+ 
+     public function test_index_requires_authentication(): void
+     {
+         $this->getJson('/api/menu-items')->assertUnauthorized();
+     }
++
++    public function test_image_url_is_built_from_the_request_host(): void
++    {
++        MenuItem::create(['name' => 'Nasi Goreng', 'category' => 'food', 'price' => 10000, 'stock' => 15, 'image' => 'nasi-goreng.jpg']);
++        Sanctum::actingAs($this->createCashier());
++
++        $this->getJson('http://localhost:8000/api/menu-items')
++            ->assertOk()
++            ->assertJsonPath('data.0.image_url', 'http://localhost:8000/images/menu/nasi-goreng.jpg')
++            ->assertJsonMissingPath('data.0.image');
++    }
++
++    public function test_image_url_is_null_when_item_has_no_photo(): void
++    {
++        MenuItem::create(['name' => 'Es Teh', 'category' => 'drink', 'price' => 3000, 'stock' => 5]);
++        Sanctum::actingAs($this->createCashier());
++
++        $this->getJson('/api/menu-items')->assertOk()->assertJsonPath('data.0.image_url', null);
++    }
++
++    public function test_image_url_follows_a_different_host(): void
++    {
++        MenuItem::create(['name' => 'Nasi Goreng', 'category' => 'food', 'price' => 10000, 'stock' => 15, 'image' => 'nasi-goreng.jpg']);
++        Sanctum::actingAs($this->createCashier());
++
++        $this->getJson('http://192.168.1.5:8000/api/menu-items')
++            ->assertJsonPath('data.0.image_url', 'http://192.168.1.5:8000/images/menu/nasi-goreng.jpg');
++    }
+ }
+diff --git a/backend/tests/Feature/SchemaTest.php b/backend/tests/Feature/SchemaTest.php
+index 617a61a..1b9ed02 100644
+--- a/backend/tests/Feature/SchemaTest.php
++++ b/backend/tests/Feature/SchemaTest.php
+@@ -1,20 +1,21 @@
+ <?php
+ 
+ namespace Tests\Feature;
+ 
+ use App\Models\MenuItem;
+ use App\Models\Transaction;
+ use App\Models\TransactionItem;
+ use App\Models\User;
+ use Illuminate\Foundation\Testing\RefreshDatabase;
+ use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
+ use Tests\TestCase;
+ 
+ class SchemaTest extends TestCase
+ {
+     use RefreshDatabase;
+ 
+     public function test_menu_item_can_be_created_with_category_and_stock(): void
+     {
+         // Proves tests run against the test database, not the development one.
+         $this->assertSame('ecomm_test', DB::connection()->getDatabaseName());
+@@ -77,11 +78,22 @@ public function test_transaction_item_belongs_to_menu_item(): void
+         $this->assertSame($transaction->id, $line->transaction->id);
+     }
+ 
+     public function test_user_factory_creates_a_user_with_a_username(): void
+     {
+         $user = User::factory()->create();
+ 
+         $this->assertDatabaseHas('users', ['id' => $user->id]);
+         $this->assertNotNull($user->fresh()->username);
+     }
++
++    public function test_menu_items_has_a_nullable_image_column(): void
++    {
++        $this->assertTrue(Schema::hasColumn('menu_items', 'image'));
++
++        $item = MenuItem::create(['name' => 'Es Teh', 'category' => 'drink', 'price' => 5000, 'stock' => 1]);
++        $this->assertNull($item->fresh()->image);
++
++        $item->update(['image' => 'es-teh.jpg']);
++        $this->assertSame('es-teh.jpg', $item->fresh()->image);
++    }
+ }

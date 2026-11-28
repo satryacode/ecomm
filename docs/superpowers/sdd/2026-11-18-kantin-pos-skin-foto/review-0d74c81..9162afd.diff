@@ -1,0 +1,169 @@
+# Review package: 0d74c81..9162afd
+
+## Commits
+9162afd feat(backend): add menu photos with Commons attribution
+
+## Files changed
+ .gitignore                                      |   3 +++
+ backend/database/seeders/FOTO-SUMBER.md         |  29 ++++++++++++++++++++++++
+ backend/public/images/menu/air-mineral.jpg      | Bin 0 -> 73618 bytes
+ backend/public/images/menu/bakso-kuah.jpg       | Bin 0 -> 25512 bytes
+ backend/public/images/menu/batagor.jpg          | Bin 0 -> 56411 bytes
+ backend/public/images/menu/es-jeruk.jpg         | Bin 0 -> 58311 bytes
+ backend/public/images/menu/es-susu-coklat.jpg   | Bin 0 -> 47450 bytes
+ backend/public/images/menu/es-teh-manis.jpg     | Bin 0 -> 32389 bytes
+ backend/public/images/menu/jus-alpukat.jpg      | Bin 0 -> 41085 bytes
+ backend/public/images/menu/jus-mangga.jpg       | Bin 0 -> 39426 bytes
+ backend/public/images/menu/kopi-susu.jpg        | Bin 0 -> 53758 bytes
+ backend/public/images/menu/lumpia.jpg           | Bin 0 -> 46293 bytes
+ backend/public/images/menu/mie-ayam.jpg         | Bin 0 -> 28334 bytes
+ backend/public/images/menu/minuman-yogurt.jpg   | Bin 0 -> 42832 bytes
+ backend/public/images/menu/nasi-ayam-geprek.jpg | Bin 0 -> 30377 bytes
+ backend/public/images/menu/nasi-goreng.jpg      | Bin 0 -> 34566 bytes
+ backend/public/images/menu/pisang-goreng.jpg    | Bin 0 -> 35081 bytes
+ backend/public/images/menu/risoles.jpg          | Bin 0 -> 13012 bytes
+ backend/public/images/menu/roti-bakar.jpg       | Bin 0 -> 42093 bytes
+ backend/public/images/menu/siomay.jpg           | Bin 0 -> 65463 bytes
+ backend/public/images/menu/soto-ayam.jpg        | Bin 0 -> 32011 bytes
+ backend/public/images/menu/tahu-isi.jpg         | Bin 0 -> 26695 bytes
+ backend/public/images/menu/teh-hangat.jpg       | Bin 0 -> 36226 bytes
+ 23 files changed, 32 insertions(+)
+
+## Diff
+diff --git a/.gitignore b/.gitignore
+index 67a2a48..a8837c5 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -22,10 +22,13 @@
+ 
+ # Tooling scratch (brainstorm mockups, SDD ledger)
+ /.superpowers/
+ 
+ # Editor / OS
+ .idea/
+ .vscode/
+ *.iml
+ Thumbs.db
+ Desktop.ini
++
++# Local scratch (rejected photo candidates, helper scripts)
++/.scratch/
+diff --git a/backend/database/seeders/FOTO-SUMBER.md b/backend/database/seeders/FOTO-SUMBER.md
+new file mode 100644
+index 0000000..113126c
+--- /dev/null
++++ b/backend/database/seeders/FOTO-SUMBER.md
+@@ -0,0 +1,29 @@
++# Sumber foto menu
++
++Semua foto di `backend/public/images/menu/` berasal dari Wikimedia Commons. Pembuat dan lisensi diambil dari metadata berkas (extmetadata API Commons) dan dicatat apa adanya. Setiap foto diperkecil ke lebar 400 piksel; tidak ada perubahan lain.
++
++| Item | Berkas | Judul berkas di Commons | Pembuat | Lisensi | Halaman berkas |
++|---|---|---|---|---|---|
++| Nasi Goreng | `nasi-goreng.jpg` | `File:Nasi Goreng Kampung.jpg` | Supardisahabu | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Nasi_Goreng_Kampung.jpg |
++| Nasi Ayam Geprek | `nasi-ayam-geprek.jpg` | `File:Ayam geprek pedas.jpg` | Wiwik P | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Ayam_geprek_pedas.jpg |
++| Mie Ayam | `mie-ayam.jpg` | `File:Mie ayam (Dumai).jpg` | Muhranoff | [CC0](https://creativecommons.org/publicdomain/zero/1.0/deed.en) | https://commons.wikimedia.org/wiki/File:Mie_ayam_(Dumai).jpg |
++| Bakso Kuah | `bakso-kuah.jpg` | `File:Bakso Indonesian Meatball Soup from Solo.jpg` | Bajinra | [CC0](https://creativecommons.org/publicdomain/zero/1.0/deed.en) | https://commons.wikimedia.org/wiki/File:Bakso_Indonesian_Meatball_Soup_from_Solo.jpg |
++| Soto Ayam | `soto-ayam.jpg` | `File:Soto ayam.JPG` | Sakurai Midori | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) | https://commons.wikimedia.org/wiki/File:Soto_ayam.JPG |
++| Batagor | `batagor.jpg` | `File:Batagor dan Bumbu Kacang.jpg` | Ignatiaadela | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Batagor_dan_Bumbu_Kacang.jpg |
++| Siomay | `siomay.jpg` | `File:Stemmed Siomay.jpg` | Tyler Bayley | [CC0](https://creativecommons.org/publicdomain/zero/1.0/deed.en) | https://commons.wikimedia.org/wiki/File:Stemmed_Siomay.jpg |
++| Risoles | `risoles.jpg` | `File:Risol Jajanan Pasar 3.jpg` | Nela Fatimatun | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) | https://commons.wikimedia.org/wiki/File:Risol_Jajanan_Pasar_3.jpg |
++| Lumpia | `lumpia.jpg` | `File:Lumpia Lunpia Semarang.jpg` | Candramawa99 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) | https://commons.wikimedia.org/wiki/File:Lumpia_Lunpia_Semarang.jpg |
++| Roti Bakar | `roti-bakar.jpg` | `File:Roti bakar rasa strawberry lan coklat.jpg` | Silviaberlian | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Roti_bakar_rasa_strawberry_lan_coklat.jpg |
++| Pisang Goreng | `pisang-goreng.jpg` | `File:Sepiring Pisang Goreng.jpg` | Indonesiagood | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) | https://commons.wikimedia.org/wiki/File:Sepiring_Pisang_Goreng.jpg |
++| Tahu Isi | `tahu-isi.jpg` | `File:Tahu isi goreng plus cabe rawit.jpg` | Gunawan Kartapranata | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | https://commons.wikimedia.org/wiki/File:Tahu_isi_goreng_plus_cabe_rawit.jpg |
++| Es Teh Manis | `es-teh-manis.jpg` | `File:Es teh manis.jpg` | Cendy00 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) | https://commons.wikimedia.org/wiki/File:Es_teh_manis.jpg |
++| Es Jeruk | `es-jeruk.jpg` | `File:Orange juice indonesia.jpg` | Agus Damanik | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Orange_juice_indonesia.jpg |
++| Teh Hangat | `teh-hangat.jpg` | `File:Teh hangat.jpg` | Ardfeb | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Teh_hangat.jpg |
++| Es Susu Coklat | `es-susu-coklat.jpg` | `File:Iced Chocolate - T @ Hove 2023-09-07.jpg` | Andy Li | [CC0](https://creativecommons.org/publicdomain/zero/1.0/deed.en) | https://commons.wikimedia.org/wiki/File:Iced_Chocolate_-_T_@_Hove_2023-09-07.jpg |
++| Jus Alpukat | `jus-alpukat.jpg` | `File:IndonesianFood JusAlpokat.JPG` | Jpatokal | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | https://commons.wikimedia.org/wiki/File:IndonesianFood_JusAlpokat.JPG |
++| Jus Mangga | `jus-mangga.jpg` | `File:Glass of Mango Juice.jpg` | Lisa Pinehill | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0) | https://commons.wikimedia.org/wiki/File:Glass_of_Mango_Juice.jpg |
++| Air Mineral | `air-mineral.jpg` | `File:Plastic Water Bottle.jpg` | Kykywinks | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Plastic_Water_Bottle.jpg |
++| Kopi Susu | `kopi-susu.jpg` | `File:Kopi susu .jpg` | Adhmi | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Kopi_susu_.jpg |
++| Minuman Yogurt | `minuman-yogurt.jpg` | `File:Plain Lassi in a glass.jpg` | Kyu3a | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | https://commons.wikimedia.org/wiki/File:Plain_Lassi_in_a_glass.jpg |
++
++Item tanpa foto (tidak ada foto layak tanpa merek di Commons): Susu Kotak.
+diff --git a/backend/public/images/menu/air-mineral.jpg b/backend/public/images/menu/air-mineral.jpg
+new file mode 100644
+index 0000000..90152c4
+Binary files /dev/null and b/backend/public/images/menu/air-mineral.jpg differ
+diff --git a/backend/public/images/menu/bakso-kuah.jpg b/backend/public/images/menu/bakso-kuah.jpg
+new file mode 100644
+index 0000000..3eef20b
+Binary files /dev/null and b/backend/public/images/menu/bakso-kuah.jpg differ
+diff --git a/backend/public/images/menu/batagor.jpg b/backend/public/images/menu/batagor.jpg
+new file mode 100644
+index 0000000..4d3fb12
+Binary files /dev/null and b/backend/public/images/menu/batagor.jpg differ
+diff --git a/backend/public/images/menu/es-jeruk.jpg b/backend/public/images/menu/es-jeruk.jpg
+new file mode 100644
+index 0000000..fe3fa6f
+Binary files /dev/null and b/backend/public/images/menu/es-jeruk.jpg differ
+diff --git a/backend/public/images/menu/es-susu-coklat.jpg b/backend/public/images/menu/es-susu-coklat.jpg
+new file mode 100644
+index 0000000..e30f2c0
+Binary files /dev/null and b/backend/public/images/menu/es-susu-coklat.jpg differ
+diff --git a/backend/public/images/menu/es-teh-manis.jpg b/backend/public/images/menu/es-teh-manis.jpg
+new file mode 100644
+index 0000000..390b1f5
+Binary files /dev/null and b/backend/public/images/menu/es-teh-manis.jpg differ
+diff --git a/backend/public/images/menu/jus-alpukat.jpg b/backend/public/images/menu/jus-alpukat.jpg
+new file mode 100644
+index 0000000..8d15fc0
+Binary files /dev/null and b/backend/public/images/menu/jus-alpukat.jpg differ
+diff --git a/backend/public/images/menu/jus-mangga.jpg b/backend/public/images/menu/jus-mangga.jpg
+new file mode 100644
+index 0000000..9506ef5
+Binary files /dev/null and b/backend/public/images/menu/jus-mangga.jpg differ
+diff --git a/backend/public/images/menu/kopi-susu.jpg b/backend/public/images/menu/kopi-susu.jpg
+new file mode 100644
+index 0000000..7b62fd9
+Binary files /dev/null and b/backend/public/images/menu/kopi-susu.jpg differ
+diff --git a/backend/public/images/menu/lumpia.jpg b/backend/public/images/menu/lumpia.jpg
+new file mode 100644
+index 0000000..80ba3e4
+Binary files /dev/null and b/backend/public/images/menu/lumpia.jpg differ
+diff --git a/backend/public/images/menu/mie-ayam.jpg b/backend/public/images/menu/mie-ayam.jpg
+new file mode 100644
+index 0000000..7a5783d
+Binary files /dev/null and b/backend/public/images/menu/mie-ayam.jpg differ
+diff --git a/backend/public/images/menu/minuman-yogurt.jpg b/backend/public/images/menu/minuman-yogurt.jpg
+new file mode 100644
+index 0000000..f10c488
+Binary files /dev/null and b/backend/public/images/menu/minuman-yogurt.jpg differ
+diff --git a/backend/public/images/menu/nasi-ayam-geprek.jpg b/backend/public/images/menu/nasi-ayam-geprek.jpg
+new file mode 100644
+index 0000000..25c8ac5
+Binary files /dev/null and b/backend/public/images/menu/nasi-ayam-geprek.jpg differ
+diff --git a/backend/public/images/menu/nasi-goreng.jpg b/backend/public/images/menu/nasi-goreng.jpg
+new file mode 100644
+index 0000000..458b828
+Binary files /dev/null and b/backend/public/images/menu/nasi-goreng.jpg differ
+diff --git a/backend/public/images/menu/pisang-goreng.jpg b/backend/public/images/menu/pisang-goreng.jpg
+new file mode 100644
+index 0000000..98d975d
+Binary files /dev/null and b/backend/public/images/menu/pisang-goreng.jpg differ
+diff --git a/backend/public/images/menu/risoles.jpg b/backend/public/images/menu/risoles.jpg
+new file mode 100644
+index 0000000..e7f03d1
+Binary files /dev/null and b/backend/public/images/menu/risoles.jpg differ
+diff --git a/backend/public/images/menu/roti-bakar.jpg b/backend/public/images/menu/roti-bakar.jpg
+new file mode 100644
+index 0000000..4a482fe
+Binary files /dev/null and b/backend/public/images/menu/roti-bakar.jpg differ
+diff --git a/backend/public/images/menu/siomay.jpg b/backend/public/images/menu/siomay.jpg
+new file mode 100644
+index 0000000..0b505a9
+Binary files /dev/null and b/backend/public/images/menu/siomay.jpg differ
+diff --git a/backend/public/images/menu/soto-ayam.jpg b/backend/public/images/menu/soto-ayam.jpg
+new file mode 100644
+index 0000000..d548fb8
+Binary files /dev/null and b/backend/public/images/menu/soto-ayam.jpg differ
+diff --git a/backend/public/images/menu/tahu-isi.jpg b/backend/public/images/menu/tahu-isi.jpg
+new file mode 100644
+index 0000000..2a19f04
+Binary files /dev/null and b/backend/public/images/menu/tahu-isi.jpg differ
+diff --git a/backend/public/images/menu/teh-hangat.jpg b/backend/public/images/menu/teh-hangat.jpg
+new file mode 100644
+index 0000000..6e2fe09
+Binary files /dev/null and b/backend/public/images/menu/teh-hangat.jpg differ

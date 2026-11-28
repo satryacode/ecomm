@@ -1,0 +1,353 @@
+# Review package: 9162afd..HEAD
+
+## Commits
+88385fb feat(backend): seed menu photos and migrate existing data without reseeding
+
+## Files changed
+ ...001_fill_menu_item_images_and_rename_yakult.php |  68 +++++++++++++
+ backend/database/seeders/MenuItemSeeder.php        |  51 +++++-----
+ backend/tests/Feature/MenuImageMigrationTest.php   | 108 +++++++++++++++++++++
+ backend/tests/Feature/SeederTest.php               |  58 +++++++++++
+ 4 files changed, 261 insertions(+), 24 deletions(-)
+
+## Diff
+diff --git a/backend/database/migrations/2026_11_18_100001_fill_menu_item_images_and_rename_yakult.php b/backend/database/migrations/2026_11_18_100001_fill_menu_item_images_and_rename_yakult.php
+new file mode 100644
+index 0000000..d43f2c5
+--- /dev/null
++++ b/backend/database/migrations/2026_11_18_100001_fill_menu_item_images_and_rename_yakult.php
+@@ -0,0 +1,68 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Support\Facades\DB;
++
++return new class extends Migration
++{
++    /**
++     * Name -> photo filename, embedded here on purpose: a migration must not
++     * depend on the seeder (the seeder can change independently of what the
++     * live `ecomm` database still needs filled in). Keyed by the name the row
++     * has TODAY in `ecomm` ('Yakult', not 'Minuman Yogurt').
++     */
++    private function map(): array
++    {
++        return [
++            'Nasi Goreng' => 'nasi-goreng.jpg',
++            'Nasi Ayam Geprek' => 'nasi-ayam-geprek.jpg',
++            'Mie Ayam' => 'mie-ayam.jpg',
++            'Bakso Kuah' => 'bakso-kuah.jpg',
++            'Soto Ayam' => 'soto-ayam.jpg',
++            'Batagor' => 'batagor.jpg',
++            'Siomay' => 'siomay.jpg',
++            'Risoles' => 'risoles.jpg',
++            'Lumpia' => 'lumpia.jpg',
++            'Roti Bakar' => 'roti-bakar.jpg',
++            'Pisang Goreng' => 'pisang-goreng.jpg',
++            'Tahu Isi' => 'tahu-isi.jpg',
++            'Es Teh Manis' => 'es-teh-manis.jpg',
++            'Es Jeruk' => 'es-jeruk.jpg',
++            'Teh Hangat' => 'teh-hangat.jpg',
++            'Es Susu Coklat' => 'es-susu-coklat.jpg',
++            'Jus Alpukat' => 'jus-alpukat.jpg',
++            'Jus Mangga' => 'jus-mangga.jpg',
++            'Air Mineral' => 'air-mineral.jpg',
++            'Susu Kotak' => null,
++            'Kopi Susu' => 'kopi-susu.jpg',
++            'Yakult' => 'minuman-yogurt.jpg',
++        ];
++    }
++
++    /**
++     * Fills `image` by name FIRST, then renames Yakult -> Minuman Yogurt.
++     * Ordering matters: if the rename ran first, the lookup for 'Yakult'
++     * below would find nothing and that row would stay without a photo.
++     */
++    public function up(): void
++    {
++        foreach ($this->map() as $name => $file) {
++            if ($file === null) {
++                continue;
++            }
++
++            DB::table('menu_items')->where('name', $name)->update(['image' => $file]);
++        }
++
++        DB::table('menu_items')->where('name', 'Yakult')->update(['name' => 'Minuman Yogurt']);
++    }
++
++    public function down(): void
++    {
++        DB::table('menu_items')->where('name', 'Minuman Yogurt')->update(['name' => 'Yakult']);
++
++        foreach (array_keys($this->map()) as $name) {
++            DB::table('menu_items')->where('name', $name)->update(['image' => null]);
++        }
++    }
++};
+diff --git a/backend/database/seeders/MenuItemSeeder.php b/backend/database/seeders/MenuItemSeeder.php
+index 081ded3..07d4797 100644
+--- a/backend/database/seeders/MenuItemSeeder.php
++++ b/backend/database/seeders/MenuItemSeeder.php
+@@ -6,46 +6,49 @@
+ use Illuminate\Database\Seeder;
+ 
+ class MenuItemSeeder extends Seeder
+ {
+     /**
+      * The canteen catalogue: 12 food and 10 drinks. Prices are whole rupiah.
+      */
+     public function run(): void
+     {
+         $items = [
+-            // name, category, price, stock
+-            ['Nasi Goreng', 'food', 10000, 15],
+-            ['Nasi Ayam Geprek', 'food', 13000, 12],
+-            ['Mie Ayam', 'food', 12000, 10],
+-            ['Bakso Kuah', 'food', 12000, 10],
+-            ['Soto Ayam', 'food', 11000, 8],
+-            ['Batagor', 'food', 8000, 20],
+-            ['Siomay', 'food', 8000, 20],
+-            ['Risoles', 'food', 5000, 25],
+-            ['Lumpia', 'food', 5000, 25],
+-            ['Roti Bakar', 'food', 7000, 15],
+-            ['Pisang Goreng', 'food', 5000, 30],
+-            ['Tahu Isi', 'food', 4000, 30],
++            // name, category, price, stock, image
++            ['Nasi Goreng', 'food', 10000, 15, 'nasi-goreng.jpg'],
++            ['Nasi Ayam Geprek', 'food', 13000, 12, 'nasi-ayam-geprek.jpg'],
++            ['Mie Ayam', 'food', 12000, 10, 'mie-ayam.jpg'],
++            ['Bakso Kuah', 'food', 12000, 10, 'bakso-kuah.jpg'],
++            ['Soto Ayam', 'food', 11000, 8, 'soto-ayam.jpg'],
++            ['Batagor', 'food', 8000, 20, 'batagor.jpg'],
++            ['Siomay', 'food', 8000, 20, 'siomay.jpg'],
++            ['Risoles', 'food', 5000, 25, 'risoles.jpg'],
++            ['Lumpia', 'food', 5000, 25, 'lumpia.jpg'],
++            ['Roti Bakar', 'food', 7000, 15, 'roti-bakar.jpg'],
++            ['Pisang Goreng', 'food', 5000, 30, 'pisang-goreng.jpg'],
++            ['Tahu Isi', 'food', 4000, 30, 'tahu-isi.jpg'],
+ 
+-            ['Es Teh Manis', 'drink', 3000, 40],
+-            ['Es Jeruk', 'drink', 5000, 30],
+-            ['Teh Hangat', 'drink', 3000, 25],
+-            ['Es Susu Coklat', 'drink', 7000, 20],
+-            ['Jus Alpukat', 'drink', 10000, 12],
+-            ['Jus Mangga', 'drink', 10000, 12],
+-            ['Air Mineral', 'drink', 3000, 50],
+-            ['Susu Kotak', 'drink', 6000, 24],
+-            ['Kopi Susu', 'drink', 8000, 18],
+-            ['Yakult', 'drink', 4000, 30],
++            ['Es Teh Manis', 'drink', 3000, 40, 'es-teh-manis.jpg'],
++            ['Es Jeruk', 'drink', 5000, 30, 'es-jeruk.jpg'],
++            ['Teh Hangat', 'drink', 3000, 25, 'teh-hangat.jpg'],
++            ['Es Susu Coklat', 'drink', 7000, 20, 'es-susu-coklat.jpg'],
++            ['Jus Alpukat', 'drink', 10000, 12, 'jus-alpukat.jpg'],
++            ['Jus Mangga', 'drink', 10000, 12, 'jus-mangga.jpg'],
++            ['Air Mineral', 'drink', 3000, 50, 'air-mineral.jpg'],
++            ['Susu Kotak', 'drink', 6000, 24, null],
++            ['Kopi Susu', 'drink', 8000, 18, 'kopi-susu.jpg'],
++            // New clones never see "Yakult" — that trademark name only ever
++            // existed in the real ecomm database, fixed by a one-off migration.
++            ['Minuman Yogurt', 'drink', 4000, 30, 'minuman-yogurt.jpg'],
+         ];
+ 
+-        foreach ($items as [$name, $category, $price, $stock]) {
++        foreach ($items as [$name, $category, $price, $stock, $image]) {
+             MenuItem::create([
+                 'name' => $name,
+                 'category' => $category,
+                 'price' => $price,
+                 'stock' => $stock,
++                'image' => $image,
+             ]);
+         }
+     }
+ }
+diff --git a/backend/tests/Feature/MenuImageMigrationTest.php b/backend/tests/Feature/MenuImageMigrationTest.php
+new file mode 100644
+index 0000000..8d0e0fe
+--- /dev/null
++++ b/backend/tests/Feature/MenuImageMigrationTest.php
+@@ -0,0 +1,108 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Models\MenuItem;
++use App\Models\Transaction;
++use App\Models\TransactionItem;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\DB;
++use Tests\TestCase;
++
++class MenuImageMigrationTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private function migrationFile(): string
++    {
++        return database_path('migrations/2026_11_18_100001_fill_menu_item_images_and_rename_yakult.php');
++    }
++
++    public function test_fills_images_and_renames_yakult(): void
++    {
++        MenuItem::create(['name' => 'Yakult', 'category' => 'drink', 'price' => 4000, 'stock' => 30, 'image' => null]);
++
++        $m = require $this->migrationFile();
++        $m->up();
++
++        $this->assertSame(0, MenuItem::where('name', 'Yakult')->count());
++
++        $yogurt = MenuItem::where('name', 'Minuman Yogurt')->first();
++        $this->assertNotNull($yogurt);
++        $this->assertNotNull($yogurt->image);
++    }
++
++    public function test_touches_no_transaction_rows(): void
++    {
++        $menuItem = MenuItem::create(['name' => 'Yakult', 'category' => 'drink', 'price' => 4000, 'stock' => 30, 'image' => null]);
++        $transaction = Transaction::create(['status' => 'paid', 'total' => 4000, 'paid_at' => now()]);
++        TransactionItem::create([
++            'transaction_id' => $transaction->id,
++            'menu_item_id' => $menuItem->id,
++            'quantity' => 1,
++            'price' => 4000,
++            'subtotal' => 4000,
++        ]);
++
++        $transactionsBefore = DB::table('transactions')->get()->toArray();
++        $transactionItemsBefore = DB::table('transaction_items')->get()->toArray();
++
++        $m = require $this->migrationFile();
++        $m->up();
++
++        $transactionsAfter = DB::table('transactions')->get()->toArray();
++        $transactionItemsAfter = DB::table('transaction_items')->get()->toArray();
++
++        $this->assertEquals($transactionsBefore, $transactionsAfter);
++        $this->assertEquals($transactionItemsBefore, $transactionItemsAfter);
++    }
++
++    public function test_is_safe_on_an_empty_database(): void
++    {
++        $this->assertSame(0, MenuItem::count());
++
++        $m = require $this->migrationFile();
++        $m->up();
++        $this->assertSame(0, MenuItem::count());
++
++        $m->down();
++        $this->assertSame(0, MenuItem::count());
++    }
++
++    public function test_down_restores_the_old_name_and_clears_images(): void
++    {
++        MenuItem::create(['name' => 'Yakult', 'category' => 'drink', 'price' => 4000, 'stock' => 30, 'image' => null]);
++        MenuItem::create(['name' => 'Nasi Goreng', 'category' => 'food', 'price' => 10000, 'stock' => 15, 'image' => null]);
++
++        $m = require $this->migrationFile();
++        $m->up();
++        $m->down();
++
++        $this->assertSame(0, MenuItem::where('name', 'Minuman Yogurt')->count());
++        $yakult = MenuItem::where('name', 'Yakult')->first();
++        $this->assertNotNull($yakult);
++        $this->assertNull($yakult->image);
++
++        $nasiGoreng = MenuItem::where('name', 'Nasi Goreng')->first();
++        $this->assertNotNull($nasiGoreng);
++        $this->assertNull($nasiGoreng->image);
++    }
++
++    public function test_migration_map_matches_the_seeder(): void
++    {
++        $this->seed();
++
++        $snapshot = MenuItem::query()->orderBy('name')->pluck('image', 'name')->all();
++
++        // Undo what the seeder already did, so up() has to redo it from scratch.
++        MenuItem::query()->update(['image' => null]);
++        MenuItem::where('name', 'Minuman Yogurt')->update(['name' => 'Yakult']);
++
++        $m = require $this->migrationFile();
++        $m->up();
++
++        $after = MenuItem::query()->orderBy('name')->pluck('image', 'name')->all();
++
++        $this->assertEquals($snapshot, $after);
++    }
++}
+diff --git a/backend/tests/Feature/SeederTest.php b/backend/tests/Feature/SeederTest.php
+index a292699..90f8036 100644
+--- a/backend/tests/Feature/SeederTest.php
++++ b/backend/tests/Feature/SeederTest.php
+@@ -56,11 +56,69 @@ public function test_seeds_paid_transactions_dated_today_and_earlier(): void
+     }
+ 
+     public function test_seeded_menu_prices_match_spec(): void
+     {
+         $this->seed();
+ 
+         $this->assertSame(10000, MenuItem::where('name', 'Nasi Goreng')->value('price'));
+         $this->assertSame(3000, MenuItem::where('name', 'Es Teh Manis')->value('price'));
+         $this->assertSame(10000, MenuItem::where('name', 'Jus Alpukat')->value('price'));
+     }
++
++    public function test_no_trademark_names_are_seeded(): void
++    {
++        $this->seed();
++
++        $this->assertSame(0, MenuItem::where('name', 'Yakult')->count());
++
++        $yogurt = MenuItem::where('name', 'Minuman Yogurt')->first();
++        $this->assertNotNull($yogurt);
++        $this->assertSame(4000, $yogurt->price);
++        $this->assertSame(30, $yogurt->stock);
++        $this->assertSame('drink', $yogurt->category);
++    }
++
++    public function test_every_seeded_image_file_exists_and_is_small(): void
++    {
++        $this->seed();
++
++        $items = MenuItem::whereNotNull('image')->get();
++        $this->assertGreaterThan(0, $items->count());
++
++        foreach ($items as $item) {
++            $path = public_path('images/menu/'.$item->image);
++            $this->assertFileExists($path, "Missing photo for {$item->name}: {$item->image}");
++            $this->assertLessThanOrEqual(150 * 1024, filesize($path), "Photo for {$item->name} exceeds 150 KB: {$item->image}");
++        }
++    }
++
++    public function test_every_photo_is_attributed(): void
++    {
++        $this->seed();
++
++        $attribution = file_get_contents(database_path('seeders/FOTO-SUMBER.md'));
++
++        $items = MenuItem::whereNotNull('image')->get();
++        $this->assertGreaterThan(0, $items->count());
++
++        foreach ($items as $item) {
++            $this->assertStringContainsString($item->image, $attribution, "FOTO-SUMBER.md is missing the file {$item->image}");
++            $this->assertStringContainsString($item->name, $attribution, "FOTO-SUMBER.md is missing the item {$item->name}");
++        }
++    }
++
++    public function test_no_orphan_photo_files(): void
++    {
++        $this->seed();
++
++        $seededImages = MenuItem::whereNotNull('image')->pluck('image')->all();
++
++        $folder = public_path('images/menu');
++        $files = array_values(array_diff(scandir($folder), ['.', '..']));
++
++        $this->assertNotEmpty($files);
++
++        foreach ($files as $file) {
++            $this->assertContains($file, $seededImages, "{$file} exists in the photo folder but no seeded row references it");
++        }
++    }
+ }
