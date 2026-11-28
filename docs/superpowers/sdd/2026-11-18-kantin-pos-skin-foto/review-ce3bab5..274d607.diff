@@ -1,0 +1,137 @@
+274d607 fix(mobile): Back on Riwayat returns to Katalog
+ mobile/lib/views/home_view.dart | 26 +++++++++++++++++--------
+ mobile/test/home_view_test.dart | 43 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+), 8 deletions(-)
+diff --git a/mobile/lib/views/home_view.dart b/mobile/lib/views/home_view.dart
+index 3274e6b..07e09d7 100644
+--- a/mobile/lib/views/home_view.dart
++++ b/mobile/lib/views/home_view.dart
+@@ -67,28 +67,38 @@ class _HomeViewState extends State<HomeView> {
+           category: _category,
+           onCategory: (category) => setState(() => _category = category),
+           onRefresh: _refresh,
+         ),
+         OrderPanel(onPay: _pay),
+       ),
+       // Never null here: _openSection sets the two together.
+       AppSection.riwayat => _historyColumns(_history!),
+     };
+ 
+-    return AppShell(
+-      section: _section,
+-      onSection: _openSection,
+-      // Null only between logging out and the login screen replacing this one.
+-      cashierName: auth.cashierName ?? '',
+-      onLogout: auth.logout,
+-      content: content,
+-      panel: panel,
++    // Riwayat is not a route, so Back has nothing to pop there. Left alone it
++    // would leave the app, losing the order and the login, which are only in
++    // memory. It goes to Katalog instead; from Katalog it is not intercepted.
++    return PopScope(
++      canPop: _section == AppSection.katalog,
++      onPopInvokedWithResult: (didPop, _) {
++        if (!didPop) _openSection(AppSection.katalog);
++      },
++      child: AppShell(
++        section: _section,
++        onSection: _openSection,
++        // Null only between logging out and the login screen replacing this
++        // one.
++        cashierName: auth.cashierName ?? '',
++        onLogout: auth.logout,
++        content: content,
++        panel: panel,
++      ),
+     );
+   }
+ 
+   /// The list and, beside it, the detail: both read the same [history].
+   (Widget, Widget) _historyColumns(HistoryViewModel history) {
+     return (
+       ChangeNotifierProvider.value(value: history, child: const HistoryPane()),
+       ListenableBuilder(
+         listenable: history,
+         builder: (_, _) =>
+diff --git a/mobile/test/home_view_test.dart b/mobile/test/home_view_test.dart
+index 63a3c29..7a1493f 100644
+--- a/mobile/test/home_view_test.dart
++++ b/mobile/test/home_view_test.dart
+@@ -1,13 +1,14 @@
+ import 'dart:async';
+ import 'dart:convert';
+ 
++import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:http/testing.dart';
+ import 'package:kantin_pos/format.dart';
+ import 'package:kantin_pos/services/api_service.dart';
+ import 'package:kantin_pos/theme/app_theme.dart';
+ import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+ import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+ import 'package:kantin_pos/views/home_view.dart';
+ import 'package:kantin_pos/views/payment_view.dart';
+@@ -714,20 +715,62 @@ void main() {
+ 
+     expect(tester.takeException(), isNull);
+     expect(_section(tester), AppSection.katalog);
+     expect(find.byType(HistoryPane), findsNothing);
+     expect(find.byType(TransactionDetailPanel), findsNothing);
+     expect(_card('Es Teh Manis'), findsOneWidget);
+     expect(_inPanel(find.text('Rp3.000 × 2  =  Rp6.000')), findsOneWidget);
+     expect(_catalog(tester).cartItemCount, 2);
+   });
+ 
++  // The order and the login are only in memory, so a Back that left the app
++  // from Riwayat would lose both.
++  testWidgets('Back on Riwayat shows Katalog with the order, and Back on '
++      'Katalog is left to the system', (tester) async {
++    var appExits = 0;
++    final messenger = tester.binding.defaultBinaryMessenger;
++    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
++      if (call.method == 'SystemNavigator.pop') appExits++;
++      return null;
++    });
++    addTearDown(
++      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
++    );
++    await _open(
++      tester,
++      _api(
++        (request) => _ok(_isHistory(request) ? _historyJson() : _menuJson),
++      ),
++    );
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.pumpAndSettle();
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++
++    await tester.binding.handlePopRoute();
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    expect(appExits, 0);
++    expect(_section(tester), AppSection.katalog);
++    expect(find.byType(HistoryPane), findsNothing);
++    expect(_card('Nasi Goreng'), findsOneWidget);
++    expect(_inPanel(find.text('Rp10.000 × 2  =  Rp20.000')), findsOneWidget);
++    expect(_catalog(tester).cartItemCount, 2);
++
++    await tester.binding.handlePopRoute();
++    await tester.pumpAndSettle();
++
++    expect(appExits, 1);
++  });
++
+   testWidgets('every visit to Riwayat loads today again', (tester) async {
+     final asked = <String>[];
+     var menuCalls = 0;
+     await _open(
+       tester,
+       _api((request) {
+         if (!_isHistory(request)) {
+           menuCalls++;
+           return _ok(_menuJson);
+         }

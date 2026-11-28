@@ -1,0 +1,1826 @@
+ce3bab5 feat(mobile): history in the shell with the detail in the right panel
+ mobile/lib/viewmodels/history_view_model.dart      |  26 +-
+ mobile/lib/views/history_view.dart                 | 158 -------
+ mobile/lib/views/home_view.dart                    |  79 +++-
+ mobile/lib/views/widgets/history_pane.dart         | 205 +++++++++
+ .../views/widgets/transaction_detail_panel.dart    | 104 +++++
+ .../views/widgets/transaction_detail_sheet.dart    |  61 ---
+ mobile/test/history_pane_test.dart                 | 463 +++++++++++++++++++++
+ mobile/test/history_view_model_test.dart           |  65 ++-
+ mobile/test/home_view_test.dart                    | 379 ++++++++++++++++-
+ 9 files changed, 1277 insertions(+), 263 deletions(-)
+diff --git a/mobile/lib/viewmodels/history_view_model.dart b/mobile/lib/viewmodels/history_view_model.dart
+index 4a45175..0e3134b 100644
+--- a/mobile/lib/viewmodels/history_view_model.dart
++++ b/mobile/lib/viewmodels/history_view_model.dart
+@@ -1,47 +1,59 @@
+ import 'package:flutter/foundation.dart';
+ 
+ import '../format.dart';
+ import '../models/daily_summary.dart';
++import '../models/transaction.dart';
+ import '../services/api_exception.dart';
+ import '../services/api_service.dart';
+ 
+ /// State behind the history screen: one date at a time.
+ class HistoryViewModel extends ChangeNotifier {
+   HistoryViewModel(this._api) : _selectedDate = _today();
+ 
+   final ApiService _api;
+ 
+   DateTime _selectedDate;
+ 
+-  // HistoryView creates this view model in ChangeNotifierProvider(create:),
+-  // so provider disposes it when the screen pops - while load() may still be
+-  // waiting on the server. notifyListeners() on a disposed ChangeNotifier
+-  // throws in debug, so every notify here is guarded. The view models in
+-  // main.dart need no such flag: they sit above MaterialApp and are never
+-  // disposed while the app runs.
++  // HomeView disposes this view model when the cashier leaves Riwayat, while
++  // load() may still be waiting on the server. notifyListeners() on a disposed
++  // ChangeNotifier throws in debug, so the notifies in load() are guarded. The
++  // view models in main.dart need no such flag: they sit above MaterialApp and
++  // are never disposed while the app runs.
+   bool _disposed = false;
+ 
+   bool _isLoading = false;
+   String? _errorMessage;
+   DailySummary? _summary;
++  Transaction? _selected;
+ 
+   /// Always a date with no time, so adding or subtracting days cannot drift.
+   DateTime get selectedDate => _selectedDate;
+   String get dateParam => formatDateParam(_selectedDate);
+   String get dateLabel => formatDateIndonesian(_selectedDate);
+   bool get isLoading => _isLoading;
+   String? get errorMessage => _errorMessage;
+ 
+   /// The last day that loaded. A failed load leaves it untouched.
+   DailySummary? get summary => _summary;
+ 
++  /// The sale whose rows are on show, or null.
++  Transaction? get selected => _selected;
++
++  /// Ignored while a day is loading: the list still on screen then belongs to
++  /// the day being left, not to the date above it.
++  void select(Transaction t) {
++    if (_isLoading) return;
++    _selected = t;
++    notifyListeners();
++  }
++
+   @override
+   void dispose() {
+     _disposed = true;
+     super.dispose();
+   }
+ 
+   Future<void> load() async {
+     final requestedDate = dateParam;
+     _isLoading = true;
+     _errorMessage = null;
+@@ -72,18 +84,20 @@ class HistoryViewModel extends ChangeNotifier {
+   Future<void> nextDay() => _moveBy(1);
+ 
+   Future<void> _moveBy(int days) {
+     // DateTime(y, m, d) rolls over month ends by itself, and unlike adding a
+     // Duration it is not thrown off by a daylight-saving hour.
+     _selectedDate = DateTime(
+       _selectedDate.year,
+       _selectedDate.month,
+       _selectedDate.day + days,
+     );
++    // A sale belongs to its day. load() tells the listeners.
++    _selected = null;
+     return load();
+   }
+ 
+   static DateTime _today() {
+     final now = DateTime.now();
+     return DateTime(now.year, now.month, now.day);
+   }
+ }
+diff --git a/mobile/lib/views/history_view.dart b/mobile/lib/views/history_view.dart
+deleted file mode 100644
+index 0c4f9bd..0000000
+--- a/mobile/lib/views/history_view.dart
++++ /dev/null
+@@ -1,158 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-import 'package:provider/provider.dart';
+-
+-import '../format.dart';
+-import '../models/daily_summary.dart';
+-import '../services/api_service.dart';
+-import '../viewmodels/history_view_model.dart';
+-import 'widgets/transaction_detail_sheet.dart';
+-
+-/// What the cashier reads at closing time: one date, its income and its sales.
+-class HistoryView extends StatefulWidget {
+-  const HistoryView({super.key});
+-
+-  @override
+-  State<HistoryView> createState() => _HistoryViewState();
+-}
+-
+-class _HistoryViewState extends State<HistoryView> {
+-  @override
+-  Widget build(BuildContext context) {
+-    return ChangeNotifierProvider(
+-      create: (context) => HistoryViewModel(context.read<ApiService>())..load(),
+-      child: Scaffold(
+-        appBar: AppBar(title: const Text('Riwayat')),
+-        // Consumer, because context.watch cannot see the provider created
+-        // in this same build.
+-        body: Consumer<HistoryViewModel>(
+-          builder: (context, history, _) => Column(
+-            children: [
+-              _buildDateRow(history),
+-              Expanded(child: _buildContent(history)),
+-            ],
+-          ),
+-        ),
+-      ),
+-    );
+-  }
+-
+-  // The arrows stay enabled in every state, so the cashier can always move
+-  // off a failed or empty date.
+-  Widget _buildDateRow(HistoryViewModel history) {
+-    return Padding(
+-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+-      child: Row(
+-        children: [
+-          IconButton(
+-            icon: const Icon(Icons.chevron_left),
+-            tooltip: 'Hari sebelumnya',
+-            onPressed: history.previousDay,
+-          ),
+-          Expanded(
+-            child: Text(
+-              history.dateLabel,
+-              textAlign: TextAlign.center,
+-              style: Theme.of(context).textTheme.titleLarge,
+-            ),
+-          ),
+-          IconButton(
+-            icon: const Icon(Icons.chevron_right),
+-            tooltip: 'Hari berikutnya',
+-            onPressed: history.nextDay,
+-          ),
+-        ],
+-      ),
+-    );
+-  }
+-
+-  Widget _buildContent(HistoryViewModel history) {
+-    final summary = history.summary;
+-
+-    if (history.errorMessage != null) {
+-      return Center(
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Text(history.errorMessage!),
+-            const SizedBox(height: 12),
+-            FilledButton(
+-              onPressed: history.load,
+-              child: const Text('Coba lagi'),
+-            ),
+-          ],
+-        ),
+-      );
+-    }
+-
+-    // Nothing to show yet. Once a day has loaded, its figures stay on screen
+-    // while the next one is fetched.
+-    if (summary == null) {
+-      return const Center(child: CircularProgressIndicator());
+-    }
+-
+-    return Column(
+-      children: [
+-        _buildSummaryCard(summary),
+-        if (history.isLoading) const LinearProgressIndicator(),
+-        Expanded(child: _buildList(summary)),
+-      ],
+-    );
+-  }
+-
+-  Widget _buildSummaryCard(DailySummary summary) {
+-    final textTheme = Theme.of(context).textTheme;
+-
+-    return Card(
+-      margin: const EdgeInsets.all(12),
+-      child: Padding(
+-        padding: const EdgeInsets.all(16),
+-        child: Row(
+-          children: [
+-            Expanded(
+-              child: Column(
+-                children: [
+-                  const Text('Total Pemasukan'),
+-                  Text(formatRupiah(summary.totalIncome),
+-                      style: textTheme.headlineMedium),
+-                ],
+-              ),
+-            ),
+-            Expanded(
+-              child: Column(
+-                children: [
+-                  const Text('Jumlah Transaksi'),
+-                  Text('${summary.transactionCount} transaksi',
+-                      style: textTheme.headlineMedium),
+-                ],
+-              ),
+-            ),
+-          ],
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Widget _buildList(DailySummary summary) {
+-    if (summary.transactions.isEmpty) {
+-      return const Center(
+-        child: Text('Belum ada transaksi berhasil pada tanggal ini.'),
+-      );
+-    }
+-
+-    // Rendered in the order the server sent: newest first.
+-    return ListView.builder(
+-      itemCount: summary.transactions.length,
+-      itemBuilder: (context, index) {
+-        final tx = summary.transactions[index];
+-        return ListTile(
+-          title: Text(formatTransactionTitle(tx)),
+-          trailing: Text(formatRupiah(tx.total)),
+-          onTap: () => showModalBottomSheet<void>(
+-            context: context,
+-            builder: (_) => TransactionDetailSheet(transaction: tx),
+-          ),
+-        );
+-      },
+-    );
+-  }
+-}
+diff --git a/mobile/lib/views/home_view.dart b/mobile/lib/views/home_view.dart
+index c657ba3..3274e6b 100644
+--- a/mobile/lib/views/home_view.dart
++++ b/mobile/lib/views/home_view.dart
+@@ -1,86 +1,125 @@
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
++import '../services/api_service.dart';
+ import '../viewmodels/auth_view_model.dart';
+ import '../viewmodels/catalog_view_model.dart';
+-import 'history_view.dart';
++import '../viewmodels/history_view_model.dart';
+ import 'payment_view.dart';
+ import 'widgets/app_shell.dart';
+ import 'widgets/catalog_pane.dart';
++import 'widgets/history_pane.dart';
+ import 'widgets/order_panel.dart';
++import 'widgets/transaction_detail_panel.dart';
+ 
+-/// The one screen the cashier works on: the catalogue and the order, side by
+-/// side.
++/// The one screen the cashier works on. Katalog shows the menu and the order
++/// side by side; Riwayat shows a day's sales and the chosen one.
+ class HomeView extends StatefulWidget {
+   const HomeView({super.key});
+ 
+   @override
+   State<HomeView> createState() => _HomeViewState();
+ }
+ 
+ class _HomeViewState extends State<HomeView> {
+   AppSection _section = AppSection.katalog;
+ 
+   // Held here, above the shell, so a window shrunk too narrow and then
+   // restored comes back on the same category.
+   MenuCategory _category = MenuCategory.makanan;
+ 
++  // Also held above the shell, so the date and the chosen sale survive the
++  // same resize. Each visit to Riwayat gets a new one; Katalog has none.
++  HistoryViewModel? _history;
++
+   @override
+   void initState() {
+     super.initState();
+ 
+     // initState runs while Flutter is still building the widget tree, and
+     // loadMenuItems() calls notifyListeners() straight away to show the
+     // spinner. Calling it here directly makes provider mark its widget dirty
+     // mid-build, which Flutter reports as "setState() or markNeedsBuild()
+     // called during build". Waiting for the frame to finish is the fix: by
+     // then the tree is mounted and a rebuild is allowed.
+     //
+-    // HistoryView does not need this because it creates its own view model in
+-    // build() and calls load() in the provider's `create`, where nothing is
+-    // listening yet. This view model is created in main.dart, above
+-    // MaterialApp, so it already has listeners by the time this screen opens.
++    // The history view model needs no such care: it is created on a tap, and
++    // nothing listens to it until the next build. This one is created in
++    // main.dart, above MaterialApp, so it already has listeners by the time
++    // this screen opens.
+     WidgetsBinding.instance.addPostFrameCallback((_) {
+       if (mounted) context.read<CatalogViewModel>().loadMenuItems();
+     });
+   }
+ 
++  @override
++  void dispose() {
++    _history?.dispose();
++    super.dispose();
++  }
++
+   @override
+   Widget build(BuildContext context) {
+     final auth = context.watch<AuthViewModel>();
++    final (content, panel) = switch (_section) {
++      AppSection.katalog => (
++        CatalogPane(
++          category: _category,
++          onCategory: (category) => setState(() => _category = category),
++          onRefresh: _refresh,
++        ),
++        OrderPanel(onPay: _pay),
++      ),
++      // Never null here: _openSection sets the two together.
++      AppSection.riwayat => _historyColumns(_history!),
++    };
+ 
+     return AppShell(
+       section: _section,
+       onSection: _openSection,
+       // Null only between logging out and the login screen replacing this one.
+       cashierName: auth.cashierName ?? '',
+       onLogout: auth.logout,
+-      content: CatalogPane(
+-        category: _category,
+-        onCategory: (category) => setState(() => _category = category),
+-        onRefresh: _refresh,
++      content: content,
++      panel: panel,
++    );
++  }
++
++  /// The list and, beside it, the detail: both read the same [history].
++  (Widget, Widget) _historyColumns(HistoryViewModel history) {
++    return (
++      ChangeNotifierProvider.value(value: history, child: const HistoryPane()),
++      ListenableBuilder(
++        listenable: history,
++        builder: (_, _) =>
++            TransactionDetailPanel(transaction: history.selected),
+       ),
+-      panel: OrderPanel(onPay: _pay),
+     );
+   }
+ 
+-  /// Riwayat is a screen of its own, pushed over this one. The sidebar marks
+-  /// Katalog again once the cashier is back.
+-  Future<void> _openSection(AppSection section) async {
+-    // Already there: the catalogue, or a history screen still sliding in.
++  void _openSection(AppSection section) {
+     if (section == _section) return;
+ 
+-    setState(() => _section = section);
+-    await Navigator.of(context)
+-        .push(MaterialPageRoute(builder: (_) => const HistoryView()));
+-    if (mounted) setState(() => _section = AppSection.katalog);
++    // A sale on its way to the server ends by pushing the payment screen over
++    // whatever is showing. Over Riwayat, Ubah pesanan would then bring the
++    // cashier back there instead of to the order.
++    if (context.read<CatalogViewModel>().isSubmitting) return;
++
++    setState(() {
++      _section = section;
++      // Every visit starts afresh: on today, with what the server has now.
++      _history?.dispose();
++      _history = section == AppSection.riwayat
++          ? (HistoryViewModel(context.read<ApiService>())..load())
++          : null;
++    });
+   }
+ 
+   /// A failed refresh with items on screen keeps the grid and says so in a
+   /// SnackBar. With an empty list, CatalogPane shows the message instead.
+   Future<void> _refresh() async {
+     final catalog = context.read<CatalogViewModel>();
+     await catalog.loadMenuItems();
+ 
+     final hasItems = catalog.foods.isNotEmpty || catalog.drinks.isNotEmpty;
+     if (mounted && catalog.errorMessage != null && hasItems) {
+diff --git a/mobile/lib/views/widgets/history_pane.dart b/mobile/lib/views/widgets/history_pane.dart
+new file mode 100644
+index 0000000..0f35c5c
+--- /dev/null
++++ b/mobile/lib/views/widgets/history_pane.dart
+@@ -0,0 +1,205 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++import '../../format.dart';
++import '../../models/daily_summary.dart';
++import '../../theme/app_theme.dart';
++import '../../viewmodels/history_view_model.dart';
++
++/// What the cashier reads at closing time: one date, its income and its sales.
++/// The content column of Riwayat.
++///
++/// It holds no state of its own. The shell stops building it in a window that
++/// is too narrow, so the date and the chosen sale are in [HistoryViewModel],
++/// which the caller provides.
++class HistoryPane extends StatelessWidget {
++  const HistoryPane({super.key});
++
++  @override
++  Widget build(BuildContext context) {
++    final history = context.watch<HistoryViewModel>();
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        _buildHeader(context, history),
++        Expanded(child: _buildContent(history)),
++      ],
++    );
++  }
++
++  // The arrows stay enabled in every state, so the cashier can always move
++  // off a failed or empty date.
++  Widget _buildHeader(BuildContext context, HistoryViewModel history) {
++    final textTheme = Theme.of(context).textTheme;
++
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(12, 12, 4, 0),
++      child: Row(
++        children: [
++          Text('Riwayat', style: textTheme.titleLarge),
++          const SizedBox(width: 8),
++          Expanded(
++            child: Row(
++              mainAxisAlignment: MainAxisAlignment.end,
++              children: [
++                IconButton(
++                  icon: const Icon(Icons.chevron_left),
++                  tooltip: 'Hari sebelumnya',
++                  onPressed: history.previousDay,
++                ),
++                // A long date in a narrow column shrinks rather than being
++                // cut off.
++                Flexible(
++                  child: FittedBox(
++                    fit: BoxFit.scaleDown,
++                    child: Text(
++                      history.dateLabel,
++                      style: textTheme.titleMedium,
++                    ),
++                  ),
++                ),
++                IconButton(
++                  icon: const Icon(Icons.chevron_right),
++                  tooltip: 'Hari berikutnya',
++                  onPressed: history.nextDay,
++                ),
++              ],
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildContent(HistoryViewModel history) {
++    final summary = history.summary;
++
++    if (history.errorMessage != null) {
++      return Center(
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          children: [
++            Text(history.errorMessage!),
++            const SizedBox(height: 12),
++            FilledButton(
++              onPressed: history.load,
++              child: const Text('Coba lagi'),
++            ),
++          ],
++        ),
++      );
++    }
++
++    // Nothing to show yet. Once a day has loaded, its figures stay on screen
++    // while the next one is fetched.
++    if (summary == null) {
++      return const Center(child: CircularProgressIndicator());
++    }
++
++    return Column(
++      children: [
++        _buildSummary(summary),
++        if (history.isLoading) const LinearProgressIndicator(),
++        Expanded(child: _buildList(history, summary)),
++      ],
++    );
++  }
++
++  Widget _buildSummary(DailySummary summary) {
++    return Padding(
++      padding: const EdgeInsets.all(8),
++      child: Row(
++        children: [
++          Expanded(
++            child: _SummaryBox(
++              label: 'Total Pemasukan',
++              value: formatRupiah(summary.totalIncome),
++            ),
++          ),
++          Expanded(
++            child: _SummaryBox(
++              label: 'Jumlah Transaksi',
++              value: '${summary.transactionCount} transaksi',
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildList(HistoryViewModel history, DailySummary summary) {
++    if (summary.transactions.isEmpty) {
++      return const Center(
++        child: Text('Belum ada transaksi berhasil pada tanggal ini.'),
++      );
++    }
++
++    // A row's fill is painted on the nearest Material, not by the row. This
++    // one is the size of the list and clips, so the selected row's fill cannot
++    // show above or below the list once the row has scrolled out of it.
++    return Material(
++      type: MaterialType.transparency,
++      clipBehavior: Clip.hardEdge,
++      // Rendered in the order the server sent: newest first.
++      child: ListView.builder(
++        itemCount: summary.transactions.length,
++        itemBuilder: (context, index) {
++          final tx = summary.transactions[index];
++          return ListTile(
++            title: Text(formatTransactionTitle(tx)),
++            trailing: Text(formatRupiah(tx.total)),
++            selected: history.selected?.id == tx.id,
++            // Both are set here because a selected row is otherwise written in
++            // the theme's primary colour, the pale accent, which cannot be
++            // read on white.
++            selectedColor: AppColors.onAccent,
++            selectedTileColor: AppColors.accent,
++            onTap: () => history.select(tx),
++          );
++        },
++      ),
++    );
++  }
++}
++
++/// One of the day's two figures.
++class _SummaryBox extends StatelessWidget {
++  const _SummaryBox({required this.label, required this.value});
++
++  final String label;
++  final String value;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++
++    return Card(
++      child: Padding(
++        padding: const EdgeInsets.all(12),
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            Text(
++              label,
++              textAlign: TextAlign.center,
++              style: textTheme.bodyMedium?.copyWith(
++                color: AppColors.textSecondary,
++              ),
++            ),
++            // A very large figure shrinks rather than breaking in two.
++            FittedBox(
++              fit: BoxFit.scaleDown,
++              child: Text(
++                value,
++                style: textTheme.headlineSmall?.copyWith(
++                  fontWeight: FontWeight.bold,
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
+diff --git a/mobile/lib/views/widgets/transaction_detail_panel.dart b/mobile/lib/views/widgets/transaction_detail_panel.dart
+new file mode 100644
+index 0000000..af207db
+--- /dev/null
++++ b/mobile/lib/views/widgets/transaction_detail_panel.dart
+@@ -0,0 +1,104 @@
++import 'package:material_ui/material_ui.dart';
++
++import '../../format.dart';
++import '../../models/transaction.dart';
++import '../../theme/app_theme.dart';
++
++/// The right column of Riwayat: one sale in full, or a hint to pick one. The
++/// rows scroll between the title and the total, which stay where they are.
++///
++/// A Transaction holds a list of TransactionItem: this is the one-to-many
++/// relation from the JSON, drawn as one row per item.
++class TransactionDetailPanel extends StatelessWidget {
++  const TransactionDetailPanel({super.key, required this.transaction});
++
++  /// A paid sale, as every sale in the history is. Null while none is chosen.
++  final Transaction? transaction;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++    final sale = transaction;
++
++    if (sale == null) {
++      return Center(
++        child: Padding(
++          padding: const EdgeInsets.all(24),
++          child: Text(
++            'Pilih transaksi untuk melihat rinciannya.',
++            textAlign: TextAlign.center,
++            style: textTheme.bodyMedium?.copyWith(
++              color: AppColors.textSecondary,
++            ),
++          ),
++        ),
++      );
++    }
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Padding(
++          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
++          child: Text(
++            formatTransactionTitle(sale),
++            style: textTheme.titleLarge,
++          ),
++        ),
++        const Divider(height: 1),
++        Expanded(
++          child: ListView.builder(
++            // One scroll position per sale: another one starts at its top.
++            key: ValueKey(sale.id),
++            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
++            itemCount: sale.items.length,
++            itemBuilder: (context, index) {
++              final item = sale.items[index];
++              return Padding(
++                padding: const EdgeInsets.symmetric(vertical: 6),
++                child: Row(
++                  children: [
++                    Expanded(
++                      child: Column(
++                        crossAxisAlignment: CrossAxisAlignment.start,
++                        children: [
++                          Text(item.name, style: textTheme.titleMedium),
++                          Text(
++                            '${item.quantity} × ${formatRupiah(item.price)}',
++                          ),
++                        ],
++                      ),
++                    ),
++                    const SizedBox(width: 12),
++                    Text(formatRupiah(item.subtotal)),
++                  ],
++                ),
++              );
++            },
++          ),
++        ),
++        const Divider(height: 1),
++        Padding(
++          padding: const EdgeInsets.all(16),
++          child: Row(
++            children: [
++              Text('Total', style: textTheme.titleMedium),
++              const SizedBox(width: 12),
++              Expanded(
++                // A very large total shrinks rather than overflowing.
++                child: FittedBox(
++                  fit: BoxFit.scaleDown,
++                  alignment: Alignment.centerRight,
++                  child: Text(
++                    formatRupiah(sale.total),
++                    style: textTheme.titleMedium,
++                  ),
++                ),
++              ),
++            ],
++          ),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/mobile/lib/views/widgets/transaction_detail_sheet.dart b/mobile/lib/views/widgets/transaction_detail_sheet.dart
+deleted file mode 100644
+index 754907c..0000000
+--- a/mobile/lib/views/widgets/transaction_detail_sheet.dart
++++ /dev/null
+@@ -1,61 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-
+-import '../../format.dart';
+-import '../../models/transaction.dart';
+-
+-/// One sale in full. A Transaction holds a list of TransactionItem: this is
+-/// the one-to-many relation from the JSON, drawn as one row per item.
+-class TransactionDetailSheet extends StatelessWidget {
+-  const TransactionDetailSheet({super.key, required this.transaction});
+-
+-  final Transaction transaction;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final textTheme = Theme.of(context).textTheme;
+-
+-    return SafeArea(
+-      child: Padding(
+-        padding: const EdgeInsets.all(24),
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            Text(
+-              formatTransactionTitle(transaction),
+-              style: textTheme.titleLarge,
+-            ),
+-            const Divider(height: 24),
+-            for (final item in transaction.items)
+-              Padding(
+-                padding: const EdgeInsets.symmetric(vertical: 6),
+-                child: Row(
+-                  children: [
+-                    Expanded(
+-                      child: Column(
+-                        crossAxisAlignment: CrossAxisAlignment.start,
+-                        children: [
+-                          Text(item.name, style: textTheme.titleMedium),
+-                          Text('${item.quantity} × ${formatRupiah(item.price)}'),
+-                        ],
+-                      ),
+-                    ),
+-                    Text(formatRupiah(item.subtotal)),
+-                  ],
+-                ),
+-              ),
+-            const Divider(height: 24),
+-            Row(
+-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+-              children: [
+-                Text('Total', style: textTheme.titleMedium),
+-                Text(formatRupiah(transaction.total),
+-                    style: textTheme.titleMedium),
+-              ],
+-            ),
+-          ],
+-        ),
+-      ),
+-    );
+-  }
+-}
+diff --git a/mobile/test/history_pane_test.dart b/mobile/test/history_pane_test.dart
+new file mode 100644
+index 0000000..ee135e2
+--- /dev/null
++++ b/mobile/test/history_pane_test.dart
+@@ -0,0 +1,463 @@
++import 'dart:async';
++import 'dart:convert';
++
++import 'package:flutter/rendering.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:kantin_pos/format.dart';
++import 'package:kantin_pos/services/api_service.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:kantin_pos/viewmodels/history_view_model.dart';
++import 'package:kantin_pos/views/widgets/history_pane.dart';
++import 'package:kantin_pos/views/widgets/transaction_detail_panel.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++const _jsonHeaders = {'content-type': 'application/json'};
++
++const _placeholder = 'Pilih transaksi untuk melihat rinciannya.';
++
++Map<String, Object> _line(String name, int quantity, int price) {
++  return {
++    'menu_item_id': 1,
++    'name': name,
++    'quantity': quantity,
++    'price': price,
++    'subtotal': quantity * price,
++  };
++}
++
++Map<String, Object> _sale(
++  int id,
++  String time,
++  List<Map<String, Object>> items,
++) {
++  return {
++    'id': id,
++    'status': 'paid',
++    'total': items.fold<int>(0, (sum, line) => sum + (line['subtotal'] as int)),
++    'paid_at': '2026-11-14T$time:00+07:00',
++    'items': items,
++  };
++}
++
++String _dayJson(List<Map<String, Object>> sales) {
++  return jsonEncode({
++    'data': {
++      'date': '2026-11-14',
++      'total_income': sales.fold<int>(0, (sum, s) => sum + (s['total'] as int)),
++      'transaction_count': sales.length,
++      'transactions': sales,
++    },
++  });
++}
++
++/// Two sales, newest first, with no item name in common.
++final _first = _sale(37, '13:42', [
++  _line('Mie Ayam', 2, 10000),
++  _line('Es Jeruk', 1, 4000),
++]);
++final _second = _sale(36, '10:30', [_line('Nasi Uduk', 3, 8000)]);
++final _day = _dayJson([_first, _second]);
++final _emptyDay = _dayJson([]);
++
++/// The row title as the screen writes it, in the machine's own time zone.
++String _title(int id, String time) {
++  final paidAt = DateTime.parse('2026-11-14T$time:00+07:00').toLocal();
++  return '#00$id  ${formatTime(paidAt)}';
++}
++
++final String _firstTitle = _title(37, '13:42');
++final String _secondTitle = _title(36, '10:30');
++
++http.Response _ok(String body, [int status = 200]) {
++  return http.Response(body, status, headers: _jsonHeaders);
++}
++
++http.Response _boom() => _ok('{"message":"boom"}', 500);
++
++const _screen = ValueKey('screen');
++
++/// The colour on screen at [point], as 0xAARRGGBB.
++Future<int> _pixel(WidgetTester tester, Offset point) async {
++  final boundary = tester.renderObject<RenderRepaintBoundary>(
++    find.byKey(_screen),
++  );
++  final rgba = await tester.runAsync(() async {
++    final image = await boundary.toImage();
++    final bytes = await image.toByteData();
++    final offset = (point.dy.floor() * image.width + point.dx.floor()) * 4;
++    image.dispose();
++    return bytes!.getUint32(offset);
++  });
++  return ((rgba! & 0xFF) << 24) | (rgba >> 8);
++}
++
++/// The two columns as the shell sizes them: [width] is the content column.
++Widget _app(HistoryViewModel history, double width) {
++  return MaterialApp(
++    theme: buildAppTheme(),
++    builder: (_, child) => RepaintBoundary(key: _screen, child: child),
++    home: Scaffold(
++      body: ChangeNotifierProvider.value(
++        value: history,
++        child: Row(
++          children: [
++            SizedBox(width: width, child: const HistoryPane()),
++            SizedBox(
++              width: 320,
++              child: Consumer<HistoryViewModel>(
++                builder: (_, history, _) =>
++                    TransactionDetailPanel(transaction: history.selected),
++              ),
++            ),
++          ],
++        ),
++      ),
++    ),
++  );
++}
++
++/// Loads and shows the history. 504 is the content column of the narrowest
++/// supported window, 1024.
++Future<HistoryViewModel> _open(
++  WidgetTester tester,
++  FutureOr<http.Response> Function(http.Request) answer, {
++  double width = 504,
++}) async {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = Size(width + 320, 800);
++  addTearDown(tester.view.reset);
++
++  final history = HistoryViewModel(
++    ApiService(client: MockClient((request) async => answer(request))),
++  );
++  addTearDown(history.dispose);
++  history.load(); // not awaited: the answer may be held back
++  await tester.pumpWidget(_app(history, width));
++  await tester.pump();
++  return history;
++}
++
++Finder _inPane(Finder finder) {
++  return find.descendant(of: find.byType(HistoryPane), matching: finder);
++}
++
++Finder _inPanel(Finder finder) {
++  return find.descendant(
++    of: find.byType(TransactionDetailPanel),
++    matching: finder,
++  );
++}
++
++Finder _row(String title) => find.widgetWithText(ListTile, title);
++
++bool _arrowEnabled(WidgetTester tester, String tooltip) {
++  final button = find.ancestor(
++    of: find.byTooltip(tooltip),
++    matching: find.byType(IconButton),
++  );
++  return tester.widget<IconButton>(button).onPressed != null;
++}
++
++void _expectArrowsEnabled(WidgetTester tester) {
++  expect(_arrowEnabled(tester, 'Hari sebelumnya'), isTrue);
++  expect(_arrowEnabled(tester, 'Hari berikutnya'), isTrue);
++}
++
++/// The colour the text is actually painted in.
++Color? _textColor(WidgetTester tester, Finder finder) {
++  return tester.renderObject<RenderParagraph>(finder).text.style?.color;
++}
++
++void main() {
++  testWidgets('loading shows a spinner, with the arrows enabled', (
++    tester,
++  ) async {
++    final response = Completer<http.Response>();
++    await _open(tester, (_) => response.future);
++
++    expect(find.byType(CircularProgressIndicator), findsOneWidget);
++    expect(find.byType(ListTile), findsNothing);
++    _expectArrowsEnabled(tester);
++
++    response.complete(_ok(_day));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++    expect(find.byType(ListTile), findsNWidgets(2));
++  });
++
++  testWidgets('a failed load shows the message and Coba lagi, with the arrows '
++      'still enabled', (tester) async {
++    var calls = 0;
++    await _open(tester, (_) => ++calls == 1 ? _boom() : _ok(_day));
++    await tester.pumpAndSettle();
++
++    expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
++    expect(find.widgetWithText(FilledButton, 'Coba lagi'), findsOneWidget);
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++    _expectArrowsEnabled(tester);
++
++    await tester.tap(find.text('Coba lagi'));
++    await tester.pumpAndSettle();
++
++    expect(calls, 2);
++    expect(find.textContaining('Server sedang bermasalah'), findsNothing);
++    expect(_row(_firstTitle), findsOneWidget);
++  });
++
++  testWidgets('an arrow leaves a failed date', (tester) async {
++    var calls = 0;
++    await _open(tester, (_) => ++calls == 1 ? _boom() : _ok(_day));
++    await tester.pumpAndSettle();
++
++    await tester.tap(find.byTooltip('Hari sebelumnya'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('Coba lagi'), findsNothing);
++    expect(_row(_firstTitle), findsOneWidget);
++  });
++
++  testWidgets('the title, the date at top right, the two boxes and the sales '
++      'in server order', (tester) async {
++    final history = await _open(tester, (_) => _ok(_day));
++    await tester.pumpAndSettle();
++
++    expect(_inPane(find.text('Riwayat')), findsOneWidget);
++    expect(find.text('Total Pemasukan'), findsOneWidget);
++    expect(find.text('Rp48.000'), findsOneWidget);
++    expect(find.text('Jumlah Transaksi'), findsOneWidget);
++    expect(find.text('2 transaksi'), findsOneWidget);
++    expect(find.byType(Card), findsNWidgets(2));
++
++    final title = tester.getRect(find.text('Riwayat'));
++    final date = tester.getRect(find.text(history.dateLabel));
++    final previous = tester.getRect(find.byTooltip('Hari sebelumnya'));
++    final next = tester.getRect(find.byTooltip('Hari berikutnya'));
++    expect(previous.left, greaterThan(title.right));
++    expect(date.left, greaterThanOrEqualTo(previous.right));
++    expect(next.left, greaterThanOrEqualTo(date.right));
++    expect(next.right, greaterThan(504 - 24));
++    expect(
++      next.bottom,
++      lessThan(tester.getTopLeft(find.text('Total Pemasukan')).dy),
++    );
++
++    expect(
++      tester.getTopLeft(_row(_firstTitle)).dy,
++      lessThan(tester.getTopLeft(_row(_secondTitle)).dy),
++    );
++    expect(
++      find.descendant(of: _row(_firstTitle), matching: find.text('Rp24.000')),
++      findsOneWidget,
++    );
++  });
++
++  testWidgets('a day with no sales says so', (tester) async {
++    await _open(tester, (_) => _ok(_emptyDay));
++    await tester.pumpAndSettle();
++
++    expect(
++      find.text('Belum ada transaksi berhasil pada tanggal ini.'),
++      findsOneWidget,
++    );
++    expect(find.text('0 transaksi'), findsOneWidget);
++  });
++
++  testWidgets('the arrows change the date, and the loaded figures stay while '
++      'the next day is fetched', (tester) async {
++    final response = Completer<http.Response>();
++    var calls = 0;
++    final history = await _open(
++      tester,
++      (_) => ++calls == 1 ? _ok(_day) : response.future,
++    );
++    await tester.pumpAndSettle();
++    final today = history.dateLabel;
++
++    await tester.tap(find.byTooltip('Hari sebelumnya'));
++    await tester.pump();
++
++    expect(history.dateLabel, isNot(today));
++    expect(find.text(history.dateLabel), findsOneWidget);
++    expect(find.byType(LinearProgressIndicator), findsOneWidget);
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++    expect(find.text('Rp48.000'), findsOneWidget);
++
++    response.complete(_ok(_emptyDay));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(LinearProgressIndicator), findsNothing);
++    expect(find.text('0 transaksi'), findsOneWidget);
++
++    await tester.tap(find.byTooltip('Hari berikutnya'));
++    await tester.pump();
++    expect(find.text(today), findsOneWidget);
++    await tester.pumpAndSettle();
++  });
++
++  testWidgets('tapping a sale shows its rows in the panel, beside the list', (
++    tester,
++  ) async {
++    await _open(tester, (_) => _ok(_day));
++    await tester.pumpAndSettle();
++    expect(_inPanel(find.text(_placeholder)), findsOneWidget);
++
++    await tester.tap(_row(_firstTitle));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(BottomSheet), findsNothing);
++    expect(_inPanel(find.text(_placeholder)), findsNothing);
++    for (final text in [
++      _firstTitle,
++      'Mie Ayam',
++      '2 × Rp10.000',
++      'Rp20.000',
++      'Es Jeruk',
++      '1 × Rp4.000',
++      'Rp4.000',
++      'Total',
++      'Rp24.000',
++    ]) {
++      expect(_inPanel(find.text(text)), findsOneWidget, reason: text);
++    }
++    // The list is still there and can be pressed.
++    expect(_row(_firstTitle).hitTestable(), findsOneWidget);
++    expect(_row(_secondTitle).hitTestable(), findsOneWidget);
++  });
++
++  testWidgets('tapping a second sale replaces what the panel shows', (
++    tester,
++  ) async {
++    await _open(tester, (_) => _ok(_day));
++    await tester.pumpAndSettle();
++    await tester.tap(_row(_firstTitle));
++    await tester.pumpAndSettle();
++
++    await tester.tap(_row(_secondTitle));
++    await tester.pumpAndSettle();
++
++    expect(_inPanel(find.text(_secondTitle)), findsOneWidget);
++    expect(_inPanel(find.text('Nasi Uduk')), findsOneWidget);
++    expect(_inPanel(find.text('3 × Rp8.000')), findsOneWidget);
++    expect(_inPanel(find.text('Mie Ayam')), findsNothing);
++    expect(_inPanel(find.text('Es Jeruk')), findsNothing);
++    expect(_inPanel(find.text(_firstTitle)), findsNothing);
++  });
++
++  testWidgets(
++    'the selected sale is filled with the accent and stays readable',
++    (tester) async {
++      await _open(tester, (_) => _ok(_day));
++      await tester.pumpAndSettle();
++
++      await tester.tap(_row(_secondTitle));
++      await tester.pumpAndSettle();
++
++      final selected = tester.widget<ListTile>(_row(_secondTitle));
++      expect(selected.selected, isTrue);
++      expect(selected.selectedTileColor, AppColors.accent);
++      expect(tester.widget<ListTile>(_row(_firstTitle)).selected, isFalse);
++      // Not the theme's primary, which is the pale accent itself.
++      for (final text in [_secondTitle, 'Rp24.000']) {
++        final inRow = find.descendant(
++          of: _row(_secondTitle),
++          matching: find.text(text),
++        );
++        expect(_textColor(tester, inRow), AppColors.onAccent, reason: text);
++      }
++    },
++  );
++
++  // A ListTile's fill is painted on the Material around the list, which does
++  // not clip it unless that Material does.
++  testWidgets('the fill of the selected sale stays inside the list', (
++    tester,
++  ) async {
++    final sales = [
++      for (var i = 10; i < 40; i++) _sale(i, '10:00', [_line('Menu', 1, 1000)]),
++    ];
++    await _open(tester, (_) => _ok(_dayJson(sales)));
++    await tester.pumpAndSettle();
++    await tester.tap(_row(_title(10, '10:00')));
++    await tester.pumpAndSettle();
++
++    // Scroll the selected row part of the way out above the list.
++    final scrollable = tester.state<ScrollableState>(
++      _inPane(find.byType(Scrollable)),
++    );
++    scrollable.position.jumpTo(30);
++    await tester.pumpAndSettle();
++
++    final list = tester.getRect(_inPane(find.byType(ListView)));
++    final inside = await _pixel(tester, Offset(list.left + 4, list.top + 4));
++    final above = await _pixel(tester, Offset(list.left + 2, list.top - 2));
++    expect(inside, AppColors.accent.toARGB32());
++    expect(above, isNot(AppColors.accent.toARGB32()));
++  });
++
++  testWidgets('changing the date empties the panel', (tester) async {
++    await _open(tester, (_) => _ok(_day));
++    await tester.pumpAndSettle();
++    await tester.tap(_row(_firstTitle));
++    await tester.pumpAndSettle();
++
++    await tester.tap(find.byTooltip('Hari sebelumnya'));
++    await tester.pumpAndSettle();
++
++    expect(_inPanel(find.text(_placeholder)), findsOneWidget);
++    expect(_inPanel(find.text('Mie Ayam')), findsNothing);
++    expect(
++      tester.widgetList<ListTile>(find.byType(ListTile)).map((t) => t.selected),
++      everyElement(isFalse),
++    );
++  });
++
++  testWidgets('a long sale scrolls inside the panel and the total stays', (
++    tester,
++  ) async {
++    const longName = 'Nasi Ayam Geprek Spesial Sambal Matah Level Lima';
++    final long = _sale(40, '14:00', [
++      _line(longName, 99, 99000),
++      for (var i = 2; i <= 30; i++) _line('Menu $i', 1, 1000),
++    ]);
++    await _open(tester, (_) => _ok(_dayJson([long, _second])));
++    await tester.pumpAndSettle();
++
++    await tester.tap(_row(_title(40, '14:00')));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    final panel = tester.getRect(find.byType(TransactionDetailPanel));
++    final total = _inPanel(find.text('Total'));
++    expect(total.hitTestable(), findsOneWidget);
++    expect(panel.contains(tester.getCenter(total)), isTrue);
++
++    await tester.scrollUntilVisible(
++      _inPanel(find.text('Menu 30')),
++      200,
++      scrollable: _inPanel(find.byType(Scrollable)),
++    );
++    expect(_inPanel(find.text('Menu 30')).hitTestable(), findsOneWidget);
++    expect(total.hitTestable(), findsOneWidget);
++
++    // The next sale starts at its top, not where this one was left.
++    await tester.tap(_row(_secondTitle));
++    await tester.pumpAndSettle();
++    await tester.tap(_row(_title(40, '14:00')));
++    await tester.pumpAndSettle();
++    expect(_inPanel(find.text(longName)).hitTestable(), findsOneWidget);
++  });
++
++  testWidgets('large figures fit the narrowest column', (tester) async {
++    final huge = _sale(41, '15:00', [_line('Menu', 999, 99999999)]);
++    await _open(tester, (_) => _ok(_dayJson([huge])));
++    await tester.pumpAndSettle();
++    await tester.tap(_row(_title(41, '15:00')));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++  });
++}
+diff --git a/mobile/test/history_view_model_test.dart b/mobile/test/history_view_model_test.dart
+index 02ae68e..0f663ed 100644
+--- a/mobile/test/history_view_model_test.dart
++++ b/mobile/test/history_view_model_test.dart
+@@ -158,23 +158,80 @@ void main() {
+     expect(history.errorMessage, isNull);
+     expect(history.summary!.transactionCount, 0);
+     expect(history.isLoading, isFalse);
+   });
+ 
+   test('a response that arrives after the screen closed raises nothing',
+       () async {
+     final held = Completer<http.Response>();
+     final history = _viewModel((request) => held.future);
+ 
+-    // HistoryView creates this view model in ChangeNotifierProvider(create:),
+-    // which disposes it when the screen pops. The cashier opening Riwayat on
+-    // a dead server and pressing back before the 10s timeout is exactly this
+-    // sequence: the request is still in flight when dispose() runs.
++    // HomeView creates this view model when Riwayat is opened and disposes it
++    // when the cashier leaves. Opening Riwayat on a dead server and going back
++    // to Katalog before the 10s timeout is exactly this sequence: the request
++    // is still in flight when dispose() runs.
+     final pending = history.load(); // deliberately not awaited
+     history.dispose();
+     held.complete(http.Response(_day, 200, headers: _jsonHeaders));
+ 
+     // notifyListeners() on a disposed ChangeNotifier throws a FlutterError in
+     // debug, which is how every student runs this project.
+     await expectLater(pending, completes);
+   });
++
++  test('select keeps the sale and tells the listeners', () async {
++    final history = _viewModel((request) async {
++      return http.Response(_day, 200, headers: _jsonHeaders);
++    });
++    await history.load();
++    expect(history.selected, isNull);
++    var notified = 0;
++    history.addListener(() => notified++);
++
++    history.select(history.summary!.transactions.last);
++
++    expect(history.selected!.id, 36);
++    expect(notified, 1);
++  });
++
++  for (final forward in [false, true]) {
++    final move = forward ? 'nextDay' : 'previousDay';
++    test('$move clears the selected sale at once', () async {
++      final held = Completer<http.Response>();
++      var calls = 0;
++      final history = _viewModel((request) {
++        if (++calls > 1) return held.future;
++        return Future.value(http.Response(_day, 200, headers: _jsonHeaders));
++      });
++      await history.load();
++      history.select(history.summary!.transactions.first);
++
++      // Not awaited: it must be gone before the server has answered.
++      final pending = forward ? history.nextDay() : history.previousDay();
++
++      expect(history.selected, isNull);
++      held.complete(http.Response(_emptyDay, 200, headers: _jsonHeaders));
++      await pending;
++      expect(history.selected, isNull);
++    });
++  }
++
++  test('a sale from the day being left cannot be selected while the next loads',
++      () async {
++    final held = Completer<http.Response>();
++    var calls = 0;
++    final history = _viewModel((request) {
++      if (++calls > 1) return held.future;
++      return Future.value(http.Response(_day, 200, headers: _jsonHeaders));
++    });
++    await history.load();
++
++    // The old day's list stays on screen until the new one arrives.
++    final pending = history.previousDay();
++    history.select(history.summary!.transactions.first);
++
++    expect(history.selected, isNull);
++    held.complete(http.Response(_emptyDay, 200, headers: _jsonHeaders));
++    await pending;
++    expect(history.selected, isNull);
++  });
+ }
+diff --git a/mobile/test/home_view_test.dart b/mobile/test/home_view_test.dart
+index 9eb0a8b..63a3c29 100644
+--- a/mobile/test/home_view_test.dart
++++ b/mobile/test/home_view_test.dart
+@@ -1,27 +1,29 @@
+ import 'dart:async';
+ import 'dart:convert';
+ 
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:http/testing.dart';
++import 'package:kantin_pos/format.dart';
+ import 'package:kantin_pos/services/api_service.dart';
+ import 'package:kantin_pos/theme/app_theme.dart';
+ import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+ import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+-import 'package:kantin_pos/views/history_view.dart';
+ import 'package:kantin_pos/views/home_view.dart';
+ import 'package:kantin_pos/views/payment_view.dart';
+ import 'package:kantin_pos/views/widgets/app_shell.dart';
++import 'package:kantin_pos/views/widgets/history_pane.dart';
+ import 'package:kantin_pos/views/widgets/menu_card.dart';
+ import 'package:kantin_pos/views/widgets/menu_image.dart';
+ import 'package:kantin_pos/views/widgets/order_panel.dart';
++import 'package:kantin_pos/views/widgets/transaction_detail_panel.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+ const _jsonHeaders = {'content-type': 'application/json'};
+ 
+ Map<String, Object> _item(
+   int id,
+   String name, {
+   String category = 'food',
+   int price = 10000,
+@@ -135,20 +137,93 @@ void _expectSnackBarClearOfPanel(
+   expect(snackBar.right, lessThanOrEqualTo(width - 320));
+ 
+   // Last: with one line in the order, its price can read the same as the total.
+   final amount = _inPanel(find.text(total)).last;
+   expect(amount.hitTestable(), findsOneWidget);
+   expect(_payButton.hitTestable(), findsOneWidget);
+   expect(snackBar.overlaps(tester.getRect(amount)), isFalse);
+   expect(snackBar.overlaps(tester.getRect(_payButton)), isFalse);
+ }
+ 
++/// A day of [count] sales, #1001 upwards, each of one item named after it.
++String _historyJson([int count = 2]) {
++  return jsonEncode({
++    'data': {
++      'date': '2026-11-14',
++      'total_income': count * 7000,
++      'transaction_count': count,
++      'transactions': [
++        for (var i = 1; i <= count; i++)
++          {
++            'id': 1000 + i,
++            'status': 'paid',
++            'total': 7000,
++            'paid_at': '2026-11-14T10:30:00+07:00',
++            'items': [
++              {
++                'menu_item_id': i,
++                'name': 'Terjual $i',
++                'quantity': 1,
++                'price': 7000,
++                'subtotal': 7000,
++              },
++            ],
++          },
++      ],
++    },
++  });
++}
++
++bool _isHistory(http.Request request) {
++  return request.method == 'GET' && request.url.path.endsWith('/transactions');
++}
++
++Finder _sidebar(String label) {
++  return find.descendant(
++    of: find.byKey(const ValueKey('shell-sidebar')),
++    matching: find.text(label),
++  );
++}
++
++Finder _saleRow(int number) {
++  return find.ancestor(
++    of: find.textContaining('#${1000 + number}'),
++    matching: find.byType(ListTile),
++  );
++}
++
++Finder _inDetail(Finder finder) {
++  return find.descendant(
++    of: find.byType(TransactionDetailPanel),
++    matching: finder,
++  );
++}
++
++final Finder _noSelection = _inDetail(
++  find.text('Pilih transaksi untuk melihat rinciannya.'),
++);
++
++AppSection _section(WidgetTester tester) {
++  return tester.widget<AppShell>(find.byType(AppShell)).section;
++}
++
++/// Today as the history screen writes it, [days] away.
++String _dayLabel([int days = 0]) {
++  final now = DateTime.now();
++  return formatDateIndonesian(DateTime(now.year, now.month, now.day + days));
++}
++
++final _loginJson = jsonEncode({
++  'token': '1|testtoken',
++  'user': {'id': 1, 'name': 'Siti Aminah', 'username': 'kasir'},
++});
++
+ void main() {
+   testWidgets('opening the catalogue does not throw during the first build', (
+     tester,
+   ) async {
+     _setSurface(tester);
+ 
+     await tester.pumpWidget(_app(_menuApi()));
+ 
+     // The regression this pins: the screen used to call loadMenuItems()
+     // straight from initState, which notifies listeners while Flutter is
+@@ -593,45 +668,321 @@ void main() {
+     await tester.pumpAndSettle();
+     expect(tester.takeException(), isNull);
+     expect(find.byType(SnackBar), findsOneWidget);
+ 
+     tester.view.physicalSize = const Size(1280, 800);
+     await tester.pumpAndSettle();
+     expect(tester.takeException(), isNull);
+     _expectSnackBarClearOfPanel(tester, total: 'Rp0');
+   });
+ 
+-  testWidgets('Riwayat opens the history and Back returns to the catalogue', (
+-    tester,
+-  ) async {
++  testWidgets('Riwayat shows today inside the shell, and Katalog brings the '
++      'order back', (tester) async {
+     await _open(
+       tester,
+       _api(
+-        (request) => request.url.path.endsWith('/transactions')
+-            ? _boom()
+-            : _ok(_menuJson),
++        (request) => _ok(_isHistory(request) ? _historyJson() : _menuJson),
+       ),
+     );
++    await tester.tap(find.text('Minuman'));
++    await tester.pumpAndSettle();
++    await tester.tap(_card('Es Teh Manis'));
++    await tester.tap(_card('Es Teh Manis'));
++    await tester.pumpAndSettle();
++
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++
++    expect(_section(tester), AppSection.riwayat);
++    expect(find.text(_dayLabel()), findsOneWidget);
++    expect(_noSelection, findsOneWidget);
++    expect(find.byType(HistoryPane), findsOneWidget);
++    expect(find.byType(MenuCard), findsNothing);
++    expect(find.byType(OrderPanel), findsNothing);
++    // A change of content, not a screen on top.
++    final navigator = Navigator.of(tester.element(find.byType(HomeView)));
++    expect(navigator.canPop(), isFalse);
++    expect(tester.getSize(find.byType(TransactionDetailPanel)).width, 320);
++
++    await tester.tap(_saleRow(2));
++    await tester.pumpAndSettle();
++    expect(_inDetail(find.text('Terjual 2')), findsOneWidget);
++    expect(_saleRow(1).hitTestable(), findsOneWidget);
++    expect(find.byType(BottomSheet), findsNothing);
++
++    await tester.tap(_sidebar('Katalog'));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    expect(_section(tester), AppSection.katalog);
++    expect(find.byType(HistoryPane), findsNothing);
++    expect(find.byType(TransactionDetailPanel), findsNothing);
++    expect(_card('Es Teh Manis'), findsOneWidget);
++    expect(_inPanel(find.text('Rp3.000 × 2  =  Rp6.000')), findsOneWidget);
++    expect(_catalog(tester).cartItemCount, 2);
++  });
++
++  testWidgets('every visit to Riwayat loads today again', (tester) async {
++    final asked = <String>[];
++    var menuCalls = 0;
++    await _open(
++      tester,
++      _api((request) {
++        if (!_isHistory(request)) {
++          menuCalls++;
++          return _ok(_menuJson);
++        }
++        asked.add(request.url.queryParameters['date']!);
++        return _ok(_historyJson(asked.length));
++      }),
++    );
++    // Not before it is asked for.
++    expect(asked, isEmpty);
++
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++    expect(asked, [formatDateParam(DateTime.now())]);
++
++    // Pressing it again is not another visit.
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++    expect(asked, hasLength(1));
++
++    await tester.tap(find.byTooltip('Hari sebelumnya'));
++    await tester.pumpAndSettle();
++    await tester.tap(_saleRow(1));
++    await tester.pumpAndSettle();
++    expect(find.text(_dayLabel(-1)), findsOneWidget);
++
++    await tester.tap(_sidebar('Katalog'));
++    await tester.pumpAndSettle();
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++
++    expect(asked, hasLength(3));
++    expect(asked.last, asked.first);
++    expect(find.text(_dayLabel()), findsOneWidget);
++    expect(find.text('3 transaksi'), findsOneWidget);
++    expect(_noSelection, findsOneWidget);
++    // Going back and forth does not reload the menu.
++    expect(menuCalls, 1);
++  });
++
++  // Review Focus 5, on the history side.
++  testWidgets('shrinking the window and back keeps the date and the selected '
++      'sale', (tester) async {
++    var historyCalls = 0;
++    await _open(
++      tester,
++      _api((request) {
++        if (!_isHistory(request)) return _ok(_menuJson);
++        historyCalls++;
++        return _ok(_historyJson());
++      }),
++    );
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byTooltip('Hari sebelumnya'));
++    await tester.pumpAndSettle();
++    await tester.tap(_saleRow(2));
++    await tester.pumpAndSettle();
+ 
+-    await tester.tap(find.text('Riwayat'));
++    tester.view.physicalSize = const Size(1000, 800);
+     await tester.pumpAndSettle();
+-    expect(find.byType(HistoryView), findsOneWidget);
+ 
+-    await tester.pageBack();
++    expect(find.textContaining('Layar terlalu sempit'), findsOneWidget);
++    expect(find.byType(HistoryPane), findsNothing);
++    expect(find.byType(TransactionDetailPanel), findsNothing);
++
++    tester.view.physicalSize = const Size(1280, 800);
+     await tester.pumpAndSettle();
+ 
+-    expect(find.byType(HistoryView), findsNothing);
++    expect(tester.takeException(), isNull);
++    expect(_section(tester), AppSection.riwayat);
++    expect(find.text(_dayLabel(-1)), findsOneWidget);
++    expect(_inDetail(find.text('Terjual 2')), findsOneWidget);
++    expect(tester.widget<ListTile>(_saleRow(2)).selected, isTrue);
++    expect(historyCalls, 2);
++  });
++
++  // The history reports a dead token like any other failure, as it did when it
++  // was a screen of its own.
++  testWidgets('a 401 on Riwayat shows the message and Coba lagi', (
++    tester,
++  ) async {
++    final api = _api((request) {
++      if (request.url.path.endsWith('/login')) return _ok(_loginJson);
++      if (_isHistory(request)) {
++        return _ok('{"message":"Unauthenticated."}', 401);
++      }
++      return _ok(_menuJson);
++    });
++    final auth = AuthViewModel(api);
++    await auth.login('kasir', 'kasir123');
++    await _open(tester, api, auth: auth);
++
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++
++    expect(find.textContaining('Sesi Anda sudah berakhir'), findsOneWidget);
++    expect(find.text('Coba lagi'), findsOneWidget);
++    expect(auth.isLoggedIn, isTrue);
++  });
++
++  testWidgets('leaving Riwayat while it is still loading raises nothing', (
++    tester,
++  ) async {
++    final response = Completer<http.Response>();
++    await _open(
++      tester,
++      _api((request) {
++        if (_isHistory(request)) return response.future;
++        return _ok(_menuJson);
++      }),
++    );
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pump();
++
++    await tester.tap(_sidebar('Katalog'));
++    await tester.pumpAndSettle();
++    response.complete(_ok(_historyJson()));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
+     expect(_card('Nasi Goreng'), findsOneWidget);
+-    expect(
+-      tester.widget<AppShell>(find.byType(AppShell)).section,
+-      AppSection.katalog,
++  });
++
++  testWidgets('the screen going away while Riwayat is loading raises nothing', (
++    tester,
++  ) async {
++    final response = Completer<http.Response>();
++    await _open(
++      tester,
++      _api((request) {
++        if (_isHistory(request)) return response.future;
++        return _ok(_menuJson);
++      }),
+     );
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pump();
++
++    // What main.dart does to HomeView on logout.
++    await tester.pumpWidget(const SizedBox());
++    response.complete(_ok(_historyJson()));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++  });
++
++  // The payment screen is pushed when the sale is accepted. Over Riwayat, Ubah
++  // pesanan would bring the cashier back there instead of to the order.
++  for (final accepted in [true, false]) {
++    final outcome = accepted ? 'is accepted' : 'fails';
++    testWidgets('Riwayat does nothing while Bayar is in flight, and opens once '
++        'it $outcome', (tester) async {
++      final response = Completer<http.Response>();
++      var historyCalls = 0;
++      await _open(
++        tester,
++        _api((request) {
++          if (_isHistory(request)) {
++            historyCalls++;
++            return _ok(_historyJson());
++          }
++          if (request.method != 'POST') return _ok(_menuJson);
++          if (request.url.path.endsWith('/cancel')) {
++            return _ok(_saleJson('failed'));
++          }
++          return response.future;
++        }),
++      );
++      await tester.tap(_card('Nasi Goreng'));
++      await tester.pump();
++      await tester.tap(_payButton);
++      await tester.pump();
++
++      await tester.tap(_sidebar('Riwayat'));
++      // Not pumpAndSettle: the spinner on Bayar never settles.
++      await tester.pump();
++
++      expect(_section(tester), AppSection.katalog);
++      expect(find.byType(HistoryPane), findsNothing);
++      expect(historyCalls, 0);
++
++      response.complete(accepted ? _ok(_saleJson('pending'), 201) : _boom());
++      await tester.pumpAndSettle();
++      if (accepted) {
++        await tester.tap(find.text('Ubah pesanan'));
++        await tester.pumpAndSettle();
++        // Back on the order, where the cashier pressed Bayar.
++        expect(find.byType(OrderPanel), findsOneWidget);
++        expect(find.byType(HistoryPane), findsNothing);
++      }
++
++      await tester.tap(_sidebar('Riwayat'));
++      await tester.pumpAndSettle();
++      expect(find.byType(HistoryPane), findsOneWidget);
++      expect(historyCalls, 1);
++    });
++  }
++
++  testWidgets('a SnackBar on Riwayat leaves the date, the boxes and the detail '
++      'clear, and the last sale reachable', (tester) async {
++    var menuCalls = 0;
++    await _open(
++      tester,
++      _api((request) {
++        if (_isHistory(request)) return _ok(_historyJson(30));
++        return ++menuCalls == 1 ? _ok(_menuJson) : _boom();
++      }),
++      width: 1024,
++    );
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.tap(find.byTooltip('Muat ulang'));
++    await tester.pumpAndSettle();
++    await tester.tap(_sidebar('Riwayat'));
++    await tester.pumpAndSettle();
++    await tester.tap(_saleRow(1));
++    await tester.pumpAndSettle();
++
++    final snackBar = tester.getRect(find.byType(SnackBar));
++    expect(snackBar.left, greaterThanOrEqualTo(200));
++    expect(snackBar.right, lessThanOrEqualTo(1024 - 320));
++    for (final finder in [
++      find.byTooltip('Hari sebelumnya'),
++      find.byTooltip('Hari berikutnya'),
++      find.text('Total Pemasukan'),
++      find.text('Jumlah Transaksi'),
++      _inDetail(find.text('Total')),
++    ]) {
++      expect(finder.hitTestable(), findsOneWidget, reason: '$finder');
++      expect(
++        snackBar.overlaps(tester.getRect(finder)),
++        isFalse,
++        reason: '$finder',
++      );
++    }
++
++    await tester.pump(const Duration(seconds: 5));
++    await tester.pumpAndSettle();
++    expect(find.byType(SnackBar), findsNothing);
++    await tester.scrollUntilVisible(
++      _saleRow(30),
++      300,
++      scrollable: find.descendant(
++        of: find.byType(HistoryPane),
++        matching: find.byType(Scrollable),
++      ),
++    );
++    await tester.tap(_saleRow(30));
++    await tester.pumpAndSettle();
++    expect(_inDetail(find.text('Terjual 30')), findsOneWidget);
+   });
+ 
+   testWidgets('the sidebar names the cashier and Keluar logs out', (
+     tester,
+   ) async {
+     final api = _api((request) {
+       if (request.url.path.endsWith('/login')) {
+         return _ok(
+           jsonEncode({
+             'token': '1|testtoken',

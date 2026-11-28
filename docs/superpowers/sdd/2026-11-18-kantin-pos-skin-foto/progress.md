@@ -55,3 +55,9 @@ Task 7: minor (deferred): app_shell.dart Scaffold moved to content column (kept)
 Task 7: fix round 1/5 (1 addressed, 0 open; commits dbe7761..f59fdab)
 Task 7: complete (commits b8b2fa4..f59fdab, review clean)
 Task 7: minor (deferred): menu refresh completing during Bayar can still clamp cart lines (stock sync); cards/steppers look enabled while ignored
+Task 8: review of ce3bab5: Needs fixes (Important: Back on Riwayat leaves the app instead of returning to Katalog). Fix round 1 dispatched.
+Task 8: minor (deferred): catalogue scroll resets after visiting Riwayat; Riwayat looks enabled while ignored during Bayar; 401 on Riwayat does not end session (same as base)
+Task 8: minor (Task 12 must cover): README.md:160,164 still list history_view.dart and transaction_detail_sheet.dart
+Task 8: fix round 1/5 (1 addressed, 0 open; commits ce3bab5..274d607)
+Task 8: complete (commits dc876d1..274d607, review clean)
+Task 8: minor (deferred): Back on Katalog still leaves the app and drops token/cart (as at base); verify browser Back in Task 12
