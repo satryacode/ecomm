@@ -66,3 +66,8 @@ Task 9: minor (deferred): order list capped at 176px with no scroll cue; square 
 Ruling (Task 11): countdown state stays in the view model / above the LayoutBuilder so a resize cannot restart it — reviewer heads-up
 Task 10: complete (commits b5031ea..4d60708, review clean)
 Task 10: minor (deferred): clock counts callbacks not elapsed time (coalesced ticks after a stall/suspend let the QR outlive 60 s; timer.tick would fix); no view-model test calls cancel() inside onExpired (Task 11 widget tests cover the flow)
+Task 11: complete (commits 628ba0c..08b8531, review clean)
+Ruling: keep 409 -> _endSale on expiry retry — brief and spec §6.3 ("same as Ubah pesanan") mandate it, no money mis-recorded — if wrong, cashier re-enters an order after a lost cancel response; a fix needs a status/reason field from the server (owner decision, report to owner)
+Ruling: AppColors.accentText #4F6B0A accepted — brief asks for a darker readable accent, §7.3 allows tidying — if wrong, one constant
+Task 11: minor (deferred): failure SnackBar covers ~21px of Ubah pesanan/Batal at 1024x640; leaving-screen widget test does not exercise dispose
+Ruling: Task 12 split — implementer does Steps 1-3 and 5; controller does Step 4 (backup, migrate ecomm, real browser run) — keeps the one real-database command in the controller's hands

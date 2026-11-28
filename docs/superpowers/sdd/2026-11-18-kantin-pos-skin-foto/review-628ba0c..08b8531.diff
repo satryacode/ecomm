@@ -1,0 +1,905 @@
+08b8531 feat(mobile): expire an unpaid QRIS after 60 seconds without losing the order
+ mobile/lib/theme/app_theme.dart    |   3 +
+ mobile/lib/views/payment_view.dart | 167 ++++++++++++--
+ mobile/test/payment_view_test.dart | 434 ++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 588 insertions(+), 16 deletions(-)
+diff --git a/mobile/lib/theme/app_theme.dart b/mobile/lib/theme/app_theme.dart
+index 4a8b9d3..c5eac7d 100644
+--- a/mobile/lib/theme/app_theme.dart
++++ b/mobile/lib/theme/app_theme.dart
+@@ -1,17 +1,20 @@
+ import 'package:material_ui/material_ui.dart';
+ 
+ /// The palette. These are the only hex values in the app: every widget that
+ /// needs a colour reads it from here.
+ abstract final class AppColors {
+   static const Color accent = Color(0xFFC6F24E);
+ 
++  /// [accent] darkened until it can be read as text on [page] and [card].
++  static const Color accentText = Color(0xFF4F6B0A);
++
+   /// Text and icons drawn on top of [accent].
+   static const Color onAccent = Color(0xFF16200C);
+ 
+   static const Color sidebar = Color(0xFF0F1511);
+   static const Color page = Color(0xFFEEF1EC);
+   static const Color card = Color(0xFFFFFFFF);
+   static const Color text = Color(0xFF121712);
+   static const Color textSecondary = Color(0xFF6B7A66);
+   static const Color warning = Color(0xFFB8701C);
+ 
+diff --git a/mobile/lib/views/payment_view.dart b/mobile/lib/views/payment_view.dart
+index 3c2bc5c..004b655 100644
+--- a/mobile/lib/views/payment_view.dart
++++ b/mobile/lib/views/payment_view.dart
+@@ -16,22 +16,26 @@ import 'widgets/app_shell.dart';
+ /// Shows the QR for one pending sale. Selesai and Batal are the only ways out.
+ class PaymentView extends StatefulWidget {
+   const PaymentView({super.key, required this.transaction});
+ 
+   final Transaction transaction;
+ 
+   @override
+   State<PaymentView> createState() => _PaymentViewState();
+ }
+ 
+-/// Which of the three buttons was pressed, so only that one shows a spinner.
+-enum _Pressed { selesai, ubahPesanan, batal }
++/// What started the request in flight, so only that button shows a spinner.
++/// [waktuHabis] is the expiry and its Coba lagi.
++enum _Pressed { selesai, ubahPesanan, batal, waktuHabis }
++
++/// Below this many seconds the countdown turns to the warning colour.
++const int _warningSeconds = 15;
+ 
+ const double _pagePadding = 24;
+ const double _columnGap = 32;
+ 
+ /// The width of the order and its buttons.
+ const double _actionsWidth = 416;
+ 
+ const double _qrPadding = 16;
+ const double _smallestQr = 280;
+ const double _largestQr = 520;
+@@ -48,25 +52,35 @@ double _wideQrSize(BoxConstraints body) {
+       _columnGap -
+       _actionsWidth -
+       2 * _qrPadding;
+   final height = body.maxHeight - _aroundQr;
+   return min(width, height).clamp(_smallestQr, _largestQr);
+ }
+ 
+ class _PaymentViewState extends State<PaymentView> {
+   _Pressed? _pressed;
+ 
++  // The time ran out and the sale could not be cancelled: Coba lagi is the
++  // way to try again.
++  bool _expiryFailed = false;
++
+   @override
+   Widget build(BuildContext context) {
+     return ChangeNotifierProvider(
+-      create: (context) =>
+-          PaymentViewModel(context.read<ApiService>(), widget.transaction),
++      // The clock starts with the view model, as the screen appears.
++      create: (context) {
++        final payment = PaymentViewModel(
++          context.read<ApiService>(),
++          widget.transaction,
++        );
++        return payment..startCountdown(onExpired: () => _expire(payment));
++      },
+       // canPop false: no back gesture may abandon a sale the server holds as pending.
+       child: PopScope(
+         canPop: false,
+         child: Scaffold(
+           appBar: AppBar(
+             title: const Text('Pembayaran'),
+             automaticallyImplyLeading: false,
+           ),
+           body: Consumer<PaymentViewModel>(
+             builder: (context, payment, _) => _buildBody(context, payment),
+@@ -110,30 +124,37 @@ class _PaymentViewState extends State<PaymentView> {
+                         child: actions,
+                       ),
+                     ],
+                   ),
+           ),
+         );
+       },
+     );
+   }
+ 
+-  /// What is being paid, then the three buttons.
++  /// The time left, what is being paid, then the three buttons.
+   Widget _buildActions(BuildContext context, PaymentViewModel payment) {
+     final textTheme = Theme.of(context).textTheme;
+     final busy = payment.isSubmitting;
+     final sale = payment.transaction;
+ 
+     return Column(
+       mainAxisSize: MainAxisSize.min,
+       crossAxisAlignment: CrossAxisAlignment.stretch,
+       children: [
++        // Coba lagi sits beside the clock, so its arrival does not move the
++        // buttons below.
++        _Countdown(
++          secondsLeft: payment.secondsLeft,
++          trailing: _buildExpiryControl(payment),
++        ),
++        const SizedBox(height: 12),
+         // A very large total shrinks rather than breaking in two.
+         FittedBox(
+           fit: BoxFit.scaleDown,
+           child: Text(
+             formatRupiah(sale.total),
+             style: textTheme.displayLarge?.copyWith(
+               fontWeight: FontWeight.bold,
+             ),
+           ),
+         ),
+@@ -146,21 +167,24 @@ class _PaymentViewState extends State<PaymentView> {
+         // when they meant "Batal".
+         FilledButton(
+           style: FilledButton.styleFrom(
+             backgroundColor: AppColors.accent,
+             foregroundColor: AppColors.onAccent,
+             minimumSize: const Size.fromHeight(64),
+             textStyle: textTheme.titleLarge?.copyWith(
+               fontWeight: FontWeight.bold,
+             ),
+           ),
+-          onPressed: busy ? null : () => _complete(context),
++          // An expired QR can no longer be paid.
++          onPressed: busy || payment.isExpired
++              ? null
++              : () => _complete(context),
+           child: busy && _pressed == _Pressed.selesai
+               ? const _Spinner()
+               : const Text('Selesai'),
+         ),
+         const SizedBox(height: 12),
+         Row(
+           children: [
+             Expanded(
+               child: OutlinedButton(
+                 style: OutlinedButton.styleFrom(
+@@ -184,20 +208,34 @@ class _PaymentViewState extends State<PaymentView> {
+                     ? const _Spinner()
+                     : const Text('Batal'),
+               ),
+             ),
+           ],
+         ),
+       ],
+     );
+   }
+ 
++  /// What stands beside the clock once the time is up: a spinner while the
++  /// first cancel is on its way, and Coba lagi after one has failed.
++  Widget? _buildExpiryControl(PaymentViewModel payment) {
++    final expiring = payment.isSubmitting && _pressed == _Pressed.waktuHabis;
++
++    if (!_expiryFailed) return expiring ? const _Spinner() : null;
++
++    return OutlinedButton(
++      style: OutlinedButton.styleFrom(minimumSize: const Size(128, 48)),
++      onPressed: payment.isSubmitting ? null : () => _expire(payment),
++      child: expiring ? const _Spinner() : const Text('Coba lagi'),
++    );
++  }
++
+   Future<void> _complete(BuildContext context) async {
+     final payment = context.read<PaymentViewModel>();
+     final catalog = context.read<CatalogViewModel>();
+     final auth = context.read<AuthViewModel>();
+     final navigator = Navigator.of(context);
+     final messenger = ScaffoldMessenger.of(context);
+ 
+     // Display-level guard, the same job the disabled buttons do. A press that
+     // lands before the disable renders would otherwise move the spinner onto
+     // the other button while the first request is still running. The view
+@@ -288,71 +326,111 @@ class _PaymentViewState extends State<PaymentView> {
+     // sale pending, so stay here and let the cashier try again.
+     messenger.showSnackBar(SnackBar(content: Text(message)));
+   }
+ 
+   /// The student changed their mind, or the cashier typed the wrong number.
+   /// The sale on the server is cancelled like any other - the money trail
+   /// keeps the failed row - but the cart is NOT emptied, because re-entering
+   /// the whole order is exactly what this button exists to avoid.
+   Future<void> _changeOrder(BuildContext context) async {
+     final payment = context.read<PaymentViewModel>();
++
++    if (payment.isSubmitting) return;
++
++    setState(() => _pressed = _Pressed.ubahPesanan);
++    await _cancelKeepingOrder(payment);
++  }
++
++  /// The time ran out, or the cashier pressed Coba lagi after that cancel
++  /// failed. An unpaid sale is cancelled and the order is kept. When the
++  /// cancel fails the sale may still be pending, so this screen stays and
++  /// offers Coba lagi: the clock is dead and will not ask again.
++  Future<void> _expire(PaymentViewModel payment) async {
++    if (!mounted || payment.isSubmitting) return;
++
++    // A message about an earlier attempt must not delay the outcome of this
++    // one.
++    ScaffoldMessenger.of(context).clearSnackBars();
++
++    setState(() => _pressed = _Pressed.waktuHabis);
++    final stayed = await _cancelKeepingOrder(
++      payment,
++      notice: 'Waktu pembayaran habis. Pesanan masih tersimpan.',
++    );
++    if (stayed && mounted) setState(() => _expiryFailed = true);
++  }
++
++  /// Cancels the sale and goes back to the order with the cart as it was,
++  /// saying [notice] if there is one. True when the cancel failed in a way
++  /// that keeps the cashier on this screen.
++  Future<bool> _cancelKeepingOrder(
++    PaymentViewModel payment, {
++    String? notice,
++  }) async {
+     final catalog = context.read<CatalogViewModel>();
+     final auth = context.read<AuthViewModel>();
+     final navigator = Navigator.of(context);
+     final messenger = ScaffoldMessenger.of(context);
+ 
+-    if (payment.isSubmitting) return;
+-
+-    setState(() => _pressed = _Pressed.ubahPesanan);
+     final cancelled = await payment.cancel();
+-    if (!context.mounted) return;
++    if (!mounted) return false;
+ 
+     if (cancelled) {
+       // Back to the order screen, which is still underneath this one.
+       navigator.pop();
++      if (notice != null) {
++        messenger.showSnackBar(SnackBar(content: Text(notice)));
++      }
+ 
+       // Re-check the stock before the cashier edits against it. The numbers
+       // the catalogue is holding were read before this sale was rung up, and
+       // loadMenuItems() clamps every cart line to what the kitchen can
+       // actually sell. The pop goes first so a dead server cannot hold the
+       // cashier on the QR screen for the ten-second timeout.
+       await catalog.loadMenuItems();
+ 
+       final failure = catalog.errorMessage;
+       if (failure != null) {
++        final stale = 'Stok di layar mungkin sudah usang: $failure';
++        // As in _endSale: one line with both facts, not a second SnackBar
++        // queued behind the notice.
++        if (notice != null) messenger.removeCurrentSnackBar();
+         messenger.showSnackBar(
+-          SnackBar(content: Text('Stok di layar mungkin sudah usang: $failure')),
++          SnackBar(
++            content: Text(notice == null ? stale : '$notice $stale'),
++          ),
+         );
+       }
+-      return;
++      return false;
+     }
+ 
+     final message = payment.errorMessage;
+-    if (message == null) return;
++    if (message == null) return false;
+ 
+     // A dead token cannot edit an order any more than it can pay for one.
+     if (payment.errorStatusCode == 401) {
+       _endSession(auth, navigator, messenger, message);
+-      return;
++      return false;
+     }
+ 
+     // The same 409 Batal gets, and it means the same thing: the sale is no
+     // longer pending, so the server has already paid it or already cancelled
+     // it. There is no order left to edit, so close the sale out instead of
+     // keeping the order - editing a sale whose money is already in is how a
+     // till ends the day short.
+     if (payment.errorStatusCode == 409) {
+       await _endSale(catalog, navigator, messenger, message);
+-      return;
++      return false;
+     }
+ 
+     messenger.showSnackBar(SnackBar(content: Text(message)));
++    return true;
+   }
+ 
+   /// The sale is over, however it ended: empty the cart, reload the stock it
+   /// used up, and go back to the catalogue with [message].
+   ///
+   /// The pop comes before the reload so a dead server cannot hold the cashier
+   /// on this screen for the ten seconds the request takes to time out.
+   ///
+   /// popUntil, not pop: a finished sale lands the cashier on the order screen,
+   /// the first route, whatever else may be stacked above it.
+@@ -397,20 +475,79 @@ class _PaymentViewState extends State<PaymentView> {
+     NavigatorState navigator,
+     ScaffoldMessengerState messenger,
+     String message,
+   ) {
+     navigator.popUntil((route) => route.isFirst);
+     auth.endSession();
+     messenger.showSnackBar(SnackBar(content: Text(message)));
+   }
+ }
+ 
++/// The time left to pay: large digits over a bar that empties.
++class _Countdown extends StatelessWidget {
++  const _Countdown({required this.secondsLeft, this.trailing});
++
++  final int secondsLeft;
++
++  /// Shown beside the digits.
++  final Widget? trailing;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++    final hurry = secondsLeft < _warningSeconds;
++    final minutes = '${secondsLeft ~/ 60}'.padLeft(2, '0');
++    final seconds = '${secondsLeft % 60}'.padLeft(2, '0');
++
++    return Column(
++      mainAxisSize: MainAxisSize.min,
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Row(
++          children: [
++            Expanded(
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text('Waktu pembayaran', style: textTheme.titleSmall),
++                  Text(
++                    '$minutes:$seconds',
++                    key: const Key('countdown-text'),
++                    style: textTheme.displaySmall?.copyWith(
++                      fontWeight: FontWeight.bold,
++                      color: hurry ? AppColors.warning : AppColors.accentText,
++                      // Equal-width digits, so the time does not jitter.
++                      fontFeatures: const [FontFeature.tabularFigures()],
++                    ),
++                  ),
++                ],
++              ),
++            ),
++            ?trailing,
++          ],
++        ),
++        const SizedBox(height: 8),
++        LinearProgressIndicator(
++          key: const Key('countdown-bar'),
++          value: secondsLeft / PaymentViewModel.countdownSeconds,
++          minHeight: 8,
++          borderRadius: BorderRadius.circular(4),
++          // Set here: the theme draws progress in the text colour. The dark
++          // track is what lets the pale accent show.
++          color: hurry ? AppColors.warning : AppColors.accent,
++          backgroundColor: AppColors.sidebar,
++        ),
++      ],
++    );
++  }
++}
++
+ /// The picture the student scans, with what to tell them.
+ class _QrCode extends StatelessWidget {
+   const _QrCode({required this.size});
+ 
+   final double size;
+ 
+   @override
+   Widget build(BuildContext context) {
+     final textTheme = Theme.of(context).textTheme;
+ 
+diff --git a/mobile/test/payment_view_test.dart b/mobile/test/payment_view_test.dart
+index b71bf2f..3165bec 100644
+--- a/mobile/test/payment_view_test.dart
++++ b/mobile/test/payment_view_test.dart
+@@ -1,10 +1,11 @@
++import 'dart:async';
+ import 'dart:convert';
+ 
+ import 'package:flutter/rendering.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:http/testing.dart';
+ import 'package:kantin_pos/services/api_service.dart';
+ import 'package:kantin_pos/theme/app_theme.dart';
+ import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+ import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+@@ -110,21 +111,21 @@ String _pendingWithLinesJson(int count) {
+             'subtotal': 2000,
+           },
+       ],
+     },
+   });
+ }
+ 
+ /// Bayar always creates the sale, answering [pendingJson]; [answer] decides
+ /// everything else.
+ ApiService _api(
+-  http.Response Function(String path) answer, {
++  FutureOr<http.Response> Function(String path) answer, {
+   String? pendingJson,
+ }) {
+   return ApiService(client: MockClient((request) async {
+     final path = request.url.path;
+     if (request.method == 'POST' && path.endsWith('/transactions')) {
+       return http.Response(
+         pendingJson ?? _pendingJson,
+         201,
+         headers: _jsonHeaders,
+       );
+@@ -205,20 +206,97 @@ Future<void> _openLayout(
+ 
+   await _openPayment(
+     tester,
+     api,
+     AuthViewModel(api),
+     CatalogViewModel(api),
+     size: size,
+   );
+ }
+ 
++http.Response _ok(String body) {
++  return http.Response(body, 200, headers: _jsonHeaders);
++}
++
++/// A server for the countdown tests: it counts what reaches it, numbers the
++/// sales from 8, and lets a test choose how cancel, complete and the menu
++/// answer.
++class _Server {
++  int sales = 0;
++  int menuLoads = 0;
++
++  /// The path of every cancel request, in order.
++  final List<String> cancels = [];
++
++  FutureOr<http.Response> Function() onCancel = () => _ok(_cancelledJson);
++  FutureOr<http.Response> Function() onComplete = () => _ok(_paidJson);
++  http.Response Function() onMenu = () => _ok(_menuJson);
++
++  /// Lines in the pending sale, for the order summary.
++  int lines = 0;
++
++  late final ApiService api = ApiService(client: MockClient((request) async {
++    final path = request.url.path;
++    if (path.endsWith('/login')) return _ok(_loginJson);
++    if (path.endsWith('/menu-items')) {
++      menuLoads++;
++      return onMenu();
++    }
++    if (path.endsWith('/cancel')) {
++      cancels.add(path);
++      return onCancel();
++    }
++    if (path.endsWith('/complete')) return onComplete();
++    if (request.method == 'POST' && path.endsWith('/transactions')) {
++      final sale = jsonDecode(_pendingWithLinesJson(lines)) as Map;
++      (sale['data'] as Map)['id'] = 8 + sales++;
++      return http.Response(jsonEncode(sale), 201, headers: _jsonHeaders);
++    }
++    return http.Response('{}', 500, headers: _jsonHeaders);
++  }));
++
++  late final AuthViewModel auth = AuthViewModel(api);
++  late final CatalogViewModel catalog = CatalogViewModel(api);
++
++  /// Opens the payment screen, with one Nasi Goreng in the cart. The clock
++  /// has just started: less than a second of it has passed.
++  Future<void> openPayment(
++    WidgetTester tester, {
++    Size size = const Size(1280, 800),
++  }) {
++    return _openPayment(tester, api, auth, catalog, size: size);
++  }
++}
++
++Never _noConnection() => throw http.ClientException('no connection');
++
++const _expiredNotice = 'Waktu pembayaran habis. Pesanan masih tersimpan.';
++const _oneInCart = 'Rp10.000 × 1  =  Rp10.000';
++
++final _countdownText = find.byKey(const Key('countdown-text'));
++final _countdownBar = find.byKey(const Key('countdown-bar'));
++final _retry = find.widgetWithText(OutlinedButton, 'Coba lagi');
++
++String _clock(WidgetTester tester) {
++  return tester.widget<Text>(_countdownText).data!;
++}
++
++/// Lets [seconds] pass on the payment screen, then lets the screen settle.
++Future<void> _wait(WidgetTester tester, int seconds) async {
++  await tester.pump(Duration(seconds: seconds));
++  await tester.pumpAndSettle();
++}
++
++bool _isEnabled(WidgetTester tester, Finder button) {
++  return tester.widget<ButtonStyleButton>(button).onPressed != null;
++}
++
+ final _qr = find.byType(Image);
+ final _selesai = find.widgetWithText(FilledButton, 'Selesai');
+ final _ubah = find.widgetWithText(OutlinedButton, 'Ubah pesanan');
+ final _batal = find.widgetWithText(OutlinedButton, 'Batal');
+ 
+ void main() {
+   testWidgets('Ubah pesanan returns to the order with its lines still in it',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+@@ -659,11 +737,365 @@ void main() {
+     await _openLayout(tester, size: const Size(1280, 800));
+     tester.view.physicalSize = const Size(1023, 800);
+     await tester.pumpAndSettle();
+ 
+     expect(tester.takeException(), isNull);
+     expect(
+       tester.getRect(_qr).bottom,
+       lessThan(tester.getRect(_selesai).top),
+     );
+   });
++
++  testWidgets('the countdown starts at 01:00 and drops with each second',
++      (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++
++    expect(find.text('Waktu pembayaran'), findsOneWidget);
++    expect(_clock(tester), '01:00');
++    LinearProgressIndicator bar() =>
++        tester.widget<LinearProgressIndicator>(_countdownBar);
++    expect(bar().value, 1);
++    expect(
++      tester.getRect(_countdownBar).top,
++      greaterThanOrEqualTo(tester.getRect(_countdownText).bottom),
++    );
++
++    await tester.pump(const Duration(seconds: 1));
++
++    expect(_clock(tester), '00:59');
++    expect(bar().value, 59 / 60);
++  });
++
++  testWidgets('the countdown turns to the warning colour under 15 seconds',
++      (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++    Color? textColor() => tester.widget<Text>(_countdownText).style!.color;
++    Color? barColor() =>
++        tester.widget<LinearProgressIndicator>(_countdownBar).color;
++
++    await tester.pump(const Duration(seconds: 44));
++    expect(_clock(tester), '00:16');
++    expect(textColor(), AppColors.accentText);
++    expect(barColor(), AppColors.accent);
++
++    await tester.pump(const Duration(seconds: 1));
++    expect(_clock(tester), '00:15');
++    expect(textColor(), AppColors.accentText);
++    expect(barColor(), AppColors.accent);
++
++    await tester.pump(const Duration(seconds: 1));
++    expect(_clock(tester), '00:14');
++    expect(textColor(), AppColors.warning);
++    expect(barColor(), AppColors.warning);
++  });
++
++  testWidgets('an expired sale is cancelled and the order is kept',
++      (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++    expect(server.menuLoads, 1);
++
++    await _wait(tester, 60);
++
++    expect(server.cancels, hasLength(1));
++    expect(server.cancels.single, endsWith('/transactions/8/cancel'));
++    expect(find.byType(PaymentView), findsNothing);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text(_oneInCart)), findsOneWidget);
++    expect(server.catalog.cartItemCount, 1);
++    expect(find.text(_expiredNotice), findsOneWidget);
++    expect(server.menuLoads, 2);
++  });
++
++  testWidgets('Bayar after an expiry claims a new transaction', (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++    await _wait(tester, 60);
++
++    await tester.tap(_inPanel(find.text('Bayar')));
++    await tester.pumpAndSettle();
++
++    expect(server.sales, 2);
++    expect(
++      tester.widget<PaymentView>(find.byType(PaymentView)).transaction.id,
++      9,
++    );
++    // The new sale has a clock of its own.
++    expect(_clock(tester), '01:00');
++    expect(_retry, findsNothing);
++  });
++
++  testWidgets('an expiry that cannot cancel stays and offers Coba lagi',
++      (tester) async {
++    final server = _Server()..onCancel = _noConnection;
++    await server.openPayment(tester);
++    expect(_retry, findsNothing);
++
++    await _wait(tester, 60);
++
++    expect(server.cancels, hasLength(1));
++    expect(find.byType(PaymentView), findsOneWidget);
++    expect(find.byType(HomeView), findsNothing);
++    expect(_clock(tester), '00:00');
++    expect(_retry.hitTestable(), findsOneWidget);
++    expect(find.textContaining('Tidak bisa terhubung'), findsOneWidget);
++    expect(find.text(_expiredNotice), findsNothing);
++    expect(_isEnabled(tester, _selesai), isFalse);
++    expect(_isEnabled(tester, _ubah), isTrue);
++    expect(_isEnabled(tester, _batal), isTrue);
++
++    server.onCancel = () => _ok(_cancelledJson);
++    await tester.tap(_retry);
++    await tester.pumpAndSettle();
++
++    expect(server.cancels, hasLength(2));
++    expect(find.byType(PaymentView), findsNothing);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text(_oneInCart)), findsOneWidget);
++    // Not queued behind the message about the first attempt.
++    expect(find.text(_expiredNotice), findsOneWidget);
++    expect(server.menuLoads, 2);
++  });
++
++  testWidgets('a retry that fails again can be retried once more',
++      (tester) async {
++    final server = _Server()..onCancel = _noConnection;
++    await server.openPayment(tester);
++    await _wait(tester, 60);
++
++    final answer = Completer<http.Response>();
++    server.onCancel = () => answer.future;
++    await tester.tap(_retry);
++    await tester.pump();
++
++    // While the retry is on its way its button spins and nothing else may be
++    // pressed. The label is gone, so it is found as the first outlined button.
++    final retryButton = find.byType(OutlinedButton).first;
++    expect(
++      find.descendant(
++        of: retryButton,
++        matching: find.byType(CircularProgressIndicator),
++      ),
++      findsOneWidget,
++    );
++    expect(find.byType(CircularProgressIndicator), findsOneWidget);
++    expect(_isEnabled(tester, retryButton), isFalse);
++    expect(_isEnabled(tester, _selesai), isFalse);
++    expect(_isEnabled(tester, _ubah), isFalse);
++    expect(_isEnabled(tester, _batal), isFalse);
++
++    answer.complete(
++      http.Response('{"message":"boom"}', 500, headers: _jsonHeaders),
++    );
++    await tester.pumpAndSettle();
++
++    expect(find.byType(PaymentView), findsOneWidget);
++    expect(_clock(tester), '00:00');
++    expect(_isEnabled(tester, _retry), isTrue);
++    expect(_isEnabled(tester, _selesai), isFalse);
++    // The clock is dead: only the cashier sends another request.
++    await _wait(tester, 120);
++    expect(server.cancels, hasLength(2));
++  });
++
++  testWidgets('the screen shows it is busy while the expiry cancels',
++      (tester) async {
++    final answer = Completer<http.Response>();
++    final server = _Server()..onCancel = () => answer.future;
++    await server.openPayment(tester);
++
++    await tester.pump(const Duration(seconds: 60));
++
++    expect(_clock(tester), '00:00');
++    expect(find.byType(CircularProgressIndicator), findsOneWidget);
++    expect(_retry, findsNothing);
++    expect(_isEnabled(tester, _selesai), isFalse);
++    expect(_isEnabled(tester, _ubah), isFalse);
++    expect(_isEnabled(tester, _batal), isFalse);
++
++    answer.complete(_ok(_cancelledJson));
++    await tester.pumpAndSettle();
++    expect(find.byType(HomeView), findsOneWidget);
++  });
++
++  testWidgets('a 401 at expiry ends the session, with no Coba lagi',
++      (tester) async {
++    final server = _Server()
++      ..onCancel = () =>
++          http.Response(_unauthenticatedJson, 401, headers: _jsonHeaders);
++    await server.openPayment(tester);
++
++    await _wait(tester, 60);
++
++    expect(server.cancels, hasLength(1));
++    expect(find.byType(PaymentView), findsNothing);
++    expect(find.byType(LoginView), findsOneWidget);
++    expect(find.text('Coba lagi'), findsNothing);
++    expect(server.auth.isLoggedIn, isFalse);
++    expect(server.api.token, isNull);
++    expect(
++      find.text('Sesi Anda sudah berakhir. Silakan login lagi.'),
++      findsOneWidget,
++    );
++  });
++
++  testWidgets('a 409 at expiry closes the sale, as Batal does', (tester) async {
++    final server = _Server()
++      ..onCancel =
++          () => http.Response(_notPendingJson, 409, headers: _jsonHeaders);
++    await server.openPayment(tester);
++
++    await _wait(tester, 60);
++
++    expect(find.byType(PaymentView), findsNothing);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
++    expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
++    expect(server.catalog.cartItemCount, 0);
++  });
++
++  testWidgets('an expiry whose reload fails says why and that stock is stale',
++      (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++    server.onMenu =
++        () => http.Response('{"message":"boom"}', 500, headers: _jsonHeaders);
++
++    await _wait(tester, 60);
++
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(server.catalog.cartItemCount, 1);
++    // Both facts in the one SnackBar on screen.
++    expect(
++      find.textContaining('$_expiredNotice Stok di layar mungkin sudah usang'),
++      findsOneWidget,
++    );
++  });
++
++  testWidgets('Selesai stops the clock while its request is on its way',
++      (tester) async {
++    final answer = Completer<http.Response>();
++    final server = _Server()..onComplete = () => answer.future;
++    await server.openPayment(tester);
++
++    await tester.pump(const Duration(seconds: 55));
++    await tester.tap(_selesai);
++    // Past the sixtieth second, inside the request's ten-second timeout.
++    await tester.pump(const Duration(seconds: 8));
++
++    expect(server.cancels, isEmpty);
++    expect(find.byType(PaymentView), findsOneWidget);
++    expect(_clock(tester), '00:05');
++
++    answer.complete(_ok(_paidJson));
++    await tester.pumpAndSettle();
++
++    expect(server.cancels, isEmpty);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(find.text('Transaksi selesai.'), findsOneWidget);
++    expect(server.catalog.cartItemCount, 0);
++  });
++
++  testWidgets('the clock does not expire a sale behind a dialog',
++      (tester) async {
++    final server = _Server()
++      ..onComplete = () => http.Response(
++            '{"message":"Stok Nasi Goreng tidak cukup."}',
++            409,
++            headers: _jsonHeaders,
++          );
++    await server.openPayment(tester);
++
++    await tester.tap(_selesai);
++    await tester.pumpAndSettle();
++    expect(find.byType(AlertDialog), findsOneWidget);
++
++    await _wait(tester, 120);
++
++    expect(server.cancels, isEmpty);
++    expect(find.byType(AlertDialog), findsOneWidget);
++
++    await tester.tap(find.text('Tutup'));
++    await tester.pumpAndSettle();
++    await tester.tap(_batal);
++    await tester.pumpAndSettle();
++
++    expect(server.cancels, hasLength(1));
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(find.text('Transaksi dibatalkan.'), findsOneWidget);
++  });
++
++  testWidgets('leaving the payment screen stops the clock', (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++
++    await tester.tap(_ubah);
++    await tester.pumpAndSettle();
++    await _wait(tester, 120);
++
++    // The test framework also fails this test if a timer is left pending.
++    expect(server.cancels, hasLength(1));
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(find.text(_expiredNotice), findsNothing);
++    expect(server.catalog.cartItemCount, 1);
++  });
++
++  testWidgets('resizing the window does not restart the clock', (tester) async {
++    final server = _Server();
++    await server.openPayment(tester);
++
++    await tester.pump(const Duration(seconds: 30));
++    final before = _clock(tester);
++    expect(before, '00:30');
++
++    // pump() lets no time pass, so only the layout can change the clock.
++    tester.view.physicalSize = const Size(800, 600);
++    await tester.pump();
++    expect(_clock(tester), before);
++
++    tester.view.physicalSize = const Size(1280, 800);
++    await tester.pump();
++    expect(_clock(tester), before);
++
++    await _wait(tester, 30);
++    expect(server.cancels, hasLength(1));
++    expect(find.byType(HomeView), findsOneWidget);
++  });
++
++  for (final size in const [Size(1280, 800), Size(1024, 640)]) {
++    testWidgets(
++        'the countdown, Coba lagi and the buttons are all on screen at '
++        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
++      final server = _Server()
++        ..lines = 25
++        ..onCancel = _noConnection;
++      await server.openPayment(tester, size: size);
++      final selesaiBefore = tester.getRect(_selesai);
++
++      await _wait(tester, 60);
++      // Let the error SnackBar, which lies over the foot of the page, leave.
++      await _wait(tester, 5);
++
++      expect(tester.takeException(), isNull);
++      for (final finder in [
++        _countdownText,
++        _countdownBar,
++        _retry,
++        _selesai,
++        _ubah,
++        _batal,
++      ]) {
++        expect(finder.hitTestable(), findsOneWidget);
++      }
++      // Whole, not only their middles: nothing needs scrolling.
++      expect(tester.getRect(_batal).bottom, lessThanOrEqualTo(size.height));
++      expect(
++        tester.getRect(_countdownText).top,
++        greaterThan(tester.getRect(find.byType(AppBar)).bottom),
++      );
++      // Coba lagi appearing moves nothing under the cashier's finger.
++      expect(tester.getRect(_selesai), selesaiBefore);
++    });
++  }
+ }
