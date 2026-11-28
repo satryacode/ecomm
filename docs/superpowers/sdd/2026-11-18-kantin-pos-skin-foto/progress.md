@@ -50,3 +50,8 @@ Task 5: minor (deferred): sold-out name/price contrast ~3.9:1 on tint; tint ligh
 Task 6: complete (commits 608bf51..aab81f4, review clean)
 Task 6: minor (deferred): steppers enabled while isSubmitting (carried from CartView); selected section shown by colour only; stepper width shifts with digits; card/page colours used as sidebar text colours
 Ruling (Task 7): category selection lives above AppShell, and SnackBars must not cover total/Bayar, with screen-level tests for both — Review Focus 5 and 3 — if wrong, small layout rework
+Task 7: review of dbe7761: Needs fixes (Important: cart editable while Bayar in flight; change lost on Selesai). Ruling: guard addToCart/increase/decrease while isSubmitting — spec §6.1 order lock; brief did not ask — if wrong, three early returns to remove. Fix round 1 dispatched.
+Task 7: minor (deferred): app_shell.dart Scaffold moved to content column (kept); Riwayat/Keluar tappable during Bayar (Task 8 to check content switch in flight); fixed aspect ratio 0.68 leaves blank space and squeezes photo at text scale > 1
+Task 7: fix round 1/5 (1 addressed, 0 open; commits dbe7761..f59fdab)
+Task 7: complete (commits b8b2fa4..f59fdab, review clean)
+Task 7: minor (deferred): menu refresh completing during Bayar can still clamp cart lines (stock sync); cards/steppers look enabled while ignored

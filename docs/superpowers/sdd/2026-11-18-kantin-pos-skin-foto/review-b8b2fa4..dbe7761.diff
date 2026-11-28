@@ -1,0 +1,1988 @@
+dbe7761 feat(mobile): one working screen - catalogue and order side by side
+ mobile/lib/main.dart                       |   6 +-
+ mobile/lib/theme/app_theme.dart            |   4 -
+ mobile/lib/views/cart_view.dart            | 138 -------
+ mobile/lib/views/catalog_view.dart         | 152 --------
+ mobile/lib/views/home_view.dart            | 117 ++++++
+ mobile/lib/views/payment_view.dart         |  11 +-
+ mobile/lib/views/widgets/app_shell.dart    |  72 ++--
+ mobile/lib/views/widgets/cart_bar.dart     |  56 ---
+ mobile/lib/views/widgets/catalog_pane.dart | 133 +++++++
+ mobile/test/app_shell_test.dart            |  19 +
+ mobile/test/catalog_view_test.dart         |  83 ----
+ mobile/test/home_view_test.dart            | 583 +++++++++++++++++++++++++++++
+ mobile/test/payment_view_test.dart         |  92 +++--
+ 13 files changed, 953 insertions(+), 513 deletions(-)
+diff --git a/mobile/lib/main.dart b/mobile/lib/main.dart
+index 47704b9..fe6484a 100644
+--- a/mobile/lib/main.dart
++++ b/mobile/lib/main.dart
+@@ -1,32 +1,32 @@
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+ import 'services/api_service.dart';
+ import 'theme/app_theme.dart';
+ import 'viewmodels/auth_view_model.dart';
+ import 'viewmodels/catalog_view_model.dart';
+-import 'views/catalog_view.dart';
++import 'views/home_view.dart';
+ import 'views/login_view.dart';
+ 
+ void main() {
+   runApp(
+     // The providers sit above MaterialApp so every screen, including routes
+     // pushed later, can reach them. ApiService is created once and shared.
+     MultiProvider(
+       providers: [
+         Provider<ApiService>(create: (_) => ApiService()),
+         ChangeNotifierProvider<AuthViewModel>(
+           create: (context) => AuthViewModel(context.read<ApiService>()),
+         ),
+         // Above the MaterialApp so the payment route pushed on top of the
+-        // catalogue can still reach it to refresh the stock.
++        // order screen can still reach it to refresh the stock.
+         ChangeNotifierProvider<CatalogViewModel>(
+           create: (context) => CatalogViewModel(context.read<ApiService>()),
+         ),
+       ],
+       child: const KantinApp(),
+     ),
+   );
+ }
+ 
+ class KantinApp extends StatelessWidget {
+@@ -34,16 +34,16 @@ class KantinApp extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
+     return MaterialApp(
+       title: 'Kasir Kantin',
+       theme: buildAppTheme(),
+       debugShowCheckedModeBanner: false,
+       home: Consumer<AuthViewModel>(
+         builder: (context, auth, _) {
+           if (!auth.isLoggedIn) return const LoginView();
+-          return const CatalogView();
++          return const HomeView();
+         },
+       ),
+     );
+   }
+ }
+diff --git a/mobile/lib/theme/app_theme.dart b/mobile/lib/theme/app_theme.dart
+index 75785c7..4a8b9d3 100644
+--- a/mobile/lib/theme/app_theme.dart
++++ b/mobile/lib/theme/app_theme.dart
+@@ -86,16 +86,12 @@ ThemeData buildAppTheme() {
+       floatingLabelStyle: const TextStyle(color: AppColors.text),
+     ),
+     textSelectionTheme: TextSelectionThemeData(
+       cursorColor: AppColors.text,
+       selectionColor: AppColors.textSecondary.withValues(alpha: 0.35),
+       selectionHandleColor: AppColors.text,
+     ),
+     progressIndicatorTheme: const ProgressIndicatorThemeData(
+       color: AppColors.text,
+     ),
+-    tabBarTheme: const TabBarThemeData(
+-      labelColor: AppColors.text,
+-      indicatorColor: AppColors.text,
+-    ),
+   );
+ }
+diff --git a/mobile/lib/views/cart_view.dart b/mobile/lib/views/cart_view.dart
+deleted file mode 100644
+index 1b0edbe..0000000
+--- a/mobile/lib/views/cart_view.dart
++++ /dev/null
+@@ -1,138 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-import 'package:provider/provider.dart';
+-
+-import '../format.dart';
+-import '../models/cart_line.dart';
+-import '../viewmodels/catalog_view_model.dart';
+-import 'payment_view.dart';
+-
+-class CartView extends StatelessWidget {
+-  const CartView({super.key});
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final catalog = context.watch<CatalogViewModel>();
+-
+-    return Scaffold(
+-      appBar: AppBar(title: const Text('Keranjang')),
+-      body: catalog.cart.isEmpty
+-          ? const Center(child: Text('Keranjang masih kosong.'))
+-          : ListView.separated(
+-              itemCount: catalog.cart.length,
+-              separatorBuilder: (_, _) => const Divider(height: 1),
+-              itemBuilder: (context, index) => _CartRow(line: catalog.cart[index]),
+-            ),
+-      bottomNavigationBar: _PayBar(catalog: catalog),
+-    );
+-  }
+-}
+-
+-class _CartRow extends StatelessWidget {
+-  const _CartRow({required this.line});
+-
+-  final CartLine line;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final catalog = context.read<CatalogViewModel>();
+-
+-    return ListTile(
+-      title: Text(line.menuItem.name),
+-      subtitle: Text(
+-        '${formatRupiah(line.menuItem.price)} × ${line.quantity}'
+-        '  =  ${formatRupiah(line.subtotal)}',
+-      ),
+-      trailing: Row(
+-        mainAxisSize: MainAxisSize.min,
+-        children: [
+-          IconButton(
+-            icon: const Icon(Icons.remove),
+-            tooltip: 'Kurangi',
+-            onPressed: () => catalog.decrease(line),
+-          ),
+-          Text('${line.quantity}'),
+-          IconButton(
+-            icon: const Icon(Icons.add),
+-            tooltip: 'Tambah',
+-            // Show the stock cap; the ViewModel is what enforces it.
+-            onPressed: line.quantity >= line.menuItem.stock
+-                ? null
+-                : () => catalog.increase(line),
+-          ),
+-        ],
+-      ),
+-    );
+-  }
+-}
+-
+-class _PayBar extends StatelessWidget {
+-  const _PayBar({required this.catalog});
+-
+-  final CatalogViewModel catalog;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final canPay = catalog.cart.isNotEmpty && !catalog.isSubmitting;
+-
+-    return SafeArea(
+-      child: Padding(
+-        padding: const EdgeInsets.all(16),
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Row(
+-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+-              children: [
+-                Text('Total', style: Theme.of(context).textTheme.titleLarge),
+-                Text(
+-                  formatRupiah(catalog.cartTotal),
+-                  style: Theme.of(context).textTheme.headlineSmall,
+-                ),
+-              ],
+-            ),
+-            const SizedBox(height: 12),
+-            SizedBox(
+-              width: double.infinity,
+-              child: FilledButton(
+-                onPressed: canPay ? () => _pay(context) : null,
+-                child: catalog.isSubmitting
+-                    ? const SizedBox(
+-                        height: 20,
+-                        width: 20,
+-                        child: CircularProgressIndicator(strokeWidth: 2),
+-                      )
+-                    : const Text('Bayar'),
+-              ),
+-            ),
+-          ],
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Future<void> _pay(BuildContext context) async {
+-    // No context.read here: this widget already holds the view model in its
+-    // `catalog` field, and provider hands back the same instance either way.
+-    final navigator = Navigator.of(context);
+-    final messenger = ScaffoldMessenger.of(context);
+-
+-    final transaction = await catalog.checkout();
+-    if (!context.mounted) return;
+-
+-    if (transaction == null) {
+-      // No message means checkout was refused as a double press: nothing to show.
+-      final message = catalog.errorMessage;
+-      if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
+-      return;
+-    }
+-
+-    // push, not pushReplacement: the cart stays underneath so "Ubah pesanan"
+-    // on the payment screen can come back to it with the order still in it.
+-    // Nothing else can reach it - PopScope(canPop: false) over there blocks
+-    // the back gesture and the browser's Back button, so the only way back to
+-    // this screen is that one button.
+-    navigator.push(
+-      MaterialPageRoute(builder: (_) => PaymentView(transaction: transaction)),
+-    );
+-  }
+-}
+diff --git a/mobile/lib/views/catalog_view.dart b/mobile/lib/views/catalog_view.dart
+deleted file mode 100644
+index ea8a54f..0000000
+--- a/mobile/lib/views/catalog_view.dart
++++ /dev/null
+@@ -1,152 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-import 'package:provider/provider.dart';
+-
+-import '../models/menu_item.dart';
+-import '../viewmodels/auth_view_model.dart';
+-import '../viewmodels/catalog_view_model.dart';
+-import 'cart_view.dart';
+-import 'history_view.dart';
+-import 'widgets/cart_bar.dart';
+-import 'widgets/menu_card.dart';
+-
+-class CatalogView extends StatefulWidget {
+-  const CatalogView({super.key});
+-
+-  @override
+-  State<CatalogView> createState() => _CatalogViewState();
+-}
+-
+-class _CatalogViewState extends State<CatalogView> {
+-  @override
+-  void initState() {
+-    super.initState();
+-
+-    // initState runs while Flutter is still building the widget tree, and
+-    // loadMenuItems() calls notifyListeners() straight away to show the
+-    // spinner. Calling it here directly makes provider mark its widget dirty
+-    // mid-build, which Flutter reports as "setState() or markNeedsBuild()
+-    // called during build". Waiting for the frame to finish is the fix: by
+-    // then the tree is mounted and a rebuild is allowed.
+-    //
+-    // HistoryView does not need this because it creates its own view model in
+-    // build() and calls load() in the provider's `create`, where nothing is
+-    // listening yet. This view model is created in main.dart, above
+-    // MaterialApp, so it already has listeners by the time this screen opens.
+-    WidgetsBinding.instance.addPostFrameCallback((_) {
+-      if (mounted) context.read<CatalogViewModel>().loadMenuItems();
+-    });
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final catalog = context.watch<CatalogViewModel>();
+-
+-    return DefaultTabController(
+-      length: 2,
+-      child: Scaffold(
+-        appBar: AppBar(
+-          title: const Text('Kasir Kantin'),
+-          actions: [
+-            // The only way to see stock changed outside the app. Reloading
+-            // the browser page instead would drop the token and log out.
+-            IconButton(
+-              icon: const Icon(Icons.refresh),
+-              tooltip: 'Muat ulang',
+-              onPressed: catalog.isLoading ? null : _refresh,
+-            ),
+-            IconButton(
+-              icon: const Icon(Icons.history),
+-              tooltip: 'Riwayat',
+-              onPressed: () => _open(const HistoryView()),
+-            ),
+-            IconButton(
+-              icon: const Icon(Icons.logout),
+-              tooltip: 'Keluar',
+-              onPressed: () => context.read<AuthViewModel>().logout(),
+-            ),
+-          ],
+-          bottom: const TabBar(
+-            tabs: [Tab(text: 'Makanan'), Tab(text: 'Minuman')],
+-          ),
+-        ),
+-        body: _buildBody(catalog),
+-        bottomNavigationBar: CartBar(
+-          itemCount: catalog.cartItemCount,
+-          total: catalog.cartTotal,
+-          onTap: () => _open(const CartView()),
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Widget _buildBody(CatalogViewModel catalog) {
+-    final isEmpty = catalog.foods.isEmpty && catalog.drinks.isEmpty;
+-
+-    if (catalog.isLoading && isEmpty) {
+-      return const Center(child: CircularProgressIndicator());
+-    }
+-
+-    if (catalog.errorMessage != null && isEmpty) {
+-      return Center(
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Text(catalog.errorMessage!),
+-            const SizedBox(height: 12),
+-            FilledButton(
+-              onPressed: catalog.loadMenuItems,
+-              child: const Text('Coba lagi'),
+-            ),
+-          ],
+-        ),
+-      );
+-    }
+-
+-    return TabBarView(
+-      children: [
+-        _buildGrid(catalog, catalog.foods),
+-        _buildGrid(catalog, catalog.drinks),
+-      ],
+-    );
+-  }
+-
+-  Widget _buildGrid(CatalogViewModel catalog, List<MenuItem> items) {
+-    return GridView.builder(
+-      padding: const EdgeInsets.all(12),
+-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+-        maxCrossAxisExtent: 220,
+-        // Tall enough for a 4:3 photo with the text under it.
+-        childAspectRatio: 175 / 236,
+-        crossAxisSpacing: 12,
+-        mainAxisSpacing: 12,
+-      ),
+-      itemCount: items.length,
+-      itemBuilder: (context, index) {
+-        final item = items[index];
+-        return MenuCard(
+-          item: item,
+-          quantityInCart: catalog.quantityOf(item),
+-          onTap: () => catalog.addToCart(item),
+-        );
+-      },
+-    );
+-  }
+-
+-  /// A failed refresh with items on screen keeps the grid and says so in a
+-  /// SnackBar. With an empty list, _buildBody shows the message instead.
+-  Future<void> _refresh() async {
+-    final catalog = context.read<CatalogViewModel>();
+-    await catalog.loadMenuItems();
+-
+-    final hasItems = catalog.foods.isNotEmpty || catalog.drinks.isNotEmpty;
+-    if (mounted && catalog.errorMessage != null && hasItems) {
+-      ScaffoldMessenger.of(context).showSnackBar(
+-        SnackBar(content: Text(catalog.errorMessage!)),
+-      );
+-    }
+-  }
+-
+-  void _open(Widget page) {
+-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+-  }
+-}
+diff --git a/mobile/lib/views/home_view.dart b/mobile/lib/views/home_view.dart
+new file mode 100644
+index 0000000..c657ba3
+--- /dev/null
++++ b/mobile/lib/views/home_view.dart
+@@ -0,0 +1,117 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++import '../viewmodels/auth_view_model.dart';
++import '../viewmodels/catalog_view_model.dart';
++import 'history_view.dart';
++import 'payment_view.dart';
++import 'widgets/app_shell.dart';
++import 'widgets/catalog_pane.dart';
++import 'widgets/order_panel.dart';
++
++/// The one screen the cashier works on: the catalogue and the order, side by
++/// side.
++class HomeView extends StatefulWidget {
++  const HomeView({super.key});
++
++  @override
++  State<HomeView> createState() => _HomeViewState();
++}
++
++class _HomeViewState extends State<HomeView> {
++  AppSection _section = AppSection.katalog;
++
++  // Held here, above the shell, so a window shrunk too narrow and then
++  // restored comes back on the same category.
++  MenuCategory _category = MenuCategory.makanan;
++
++  @override
++  void initState() {
++    super.initState();
++
++    // initState runs while Flutter is still building the widget tree, and
++    // loadMenuItems() calls notifyListeners() straight away to show the
++    // spinner. Calling it here directly makes provider mark its widget dirty
++    // mid-build, which Flutter reports as "setState() or markNeedsBuild()
++    // called during build". Waiting for the frame to finish is the fix: by
++    // then the tree is mounted and a rebuild is allowed.
++    //
++    // HistoryView does not need this because it creates its own view model in
++    // build() and calls load() in the provider's `create`, where nothing is
++    // listening yet. This view model is created in main.dart, above
++    // MaterialApp, so it already has listeners by the time this screen opens.
++    WidgetsBinding.instance.addPostFrameCallback((_) {
++      if (mounted) context.read<CatalogViewModel>().loadMenuItems();
++    });
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final auth = context.watch<AuthViewModel>();
++
++    return AppShell(
++      section: _section,
++      onSection: _openSection,
++      // Null only between logging out and the login screen replacing this one.
++      cashierName: auth.cashierName ?? '',
++      onLogout: auth.logout,
++      content: CatalogPane(
++        category: _category,
++        onCategory: (category) => setState(() => _category = category),
++        onRefresh: _refresh,
++      ),
++      panel: OrderPanel(onPay: _pay),
++    );
++  }
++
++  /// Riwayat is a screen of its own, pushed over this one. The sidebar marks
++  /// Katalog again once the cashier is back.
++  Future<void> _openSection(AppSection section) async {
++    // Already there: the catalogue, or a history screen still sliding in.
++    if (section == _section) return;
++
++    setState(() => _section = section);
++    await Navigator.of(context)
++        .push(MaterialPageRoute(builder: (_) => const HistoryView()));
++    if (mounted) setState(() => _section = AppSection.katalog);
++  }
++
++  /// A failed refresh with items on screen keeps the grid and says so in a
++  /// SnackBar. With an empty list, CatalogPane shows the message instead.
++  Future<void> _refresh() async {
++    final catalog = context.read<CatalogViewModel>();
++    await catalog.loadMenuItems();
++
++    final hasItems = catalog.foods.isNotEmpty || catalog.drinks.isNotEmpty;
++    if (mounted && catalog.errorMessage != null && hasItems) {
++      ScaffoldMessenger.of(context)
++          .showSnackBar(SnackBar(content: Text(catalog.errorMessage!)));
++    }
++  }
++
++  Future<void> _pay() async {
++    final catalog = context.read<CatalogViewModel>();
++    final navigator = Navigator.of(context);
++    final messenger = ScaffoldMessenger.of(context);
++
++    final transaction = await catalog.checkout();
++    if (!mounted) return;
++
++    if (transaction == null) {
++      // No message means checkout was refused as a double press: nothing to show.
++      final message = catalog.errorMessage;
++      if (message != null) {
++        messenger.showSnackBar(SnackBar(content: Text(message)));
++      }
++      return;
++    }
++
++    // push, not pushReplacement: this screen stays underneath so "Ubah
++    // pesanan" on the payment screen can come back to it with the order still
++    // in it. Nothing else leaves a pending sale - PopScope(canPop: false) over
++    // there blocks the back gesture and the browser's Back button.
++    navigator.push(
++      MaterialPageRoute(builder: (_) => PaymentView(transaction: transaction)),
++    );
++  }
++}
+diff --git a/mobile/lib/views/payment_view.dart b/mobile/lib/views/payment_view.dart
+index 1b85027..65737c0 100644
+--- a/mobile/lib/views/payment_view.dart
++++ b/mobile/lib/views/payment_view.dart
+@@ -227,21 +227,21 @@ class _PaymentViewState extends State<PaymentView> {
+     final navigator = Navigator.of(context);
+     final messenger = ScaffoldMessenger.of(context);
+ 
+     if (payment.isSubmitting) return;
+ 
+     setState(() => _pressed = _Pressed.ubahPesanan);
+     final cancelled = await payment.cancel();
+     if (!context.mounted) return;
+ 
+     if (cancelled) {
+-      // Back to the cart, which is still underneath this screen.
++      // Back to the order screen, which is still underneath this one.
+       navigator.pop();
+ 
+       // Re-check the stock before the cashier edits against it. The numbers
+       // the catalogue is holding were read before this sale was rung up, and
+       // loadMenuItems() clamps every cart line to what the kitchen can
+       // actually sell. The pop goes first so a dead server cannot hold the
+       // cashier on the QR screen for the ten-second timeout.
+       await catalog.loadMenuItems();
+ 
+       final failure = catalog.errorMessage;
+@@ -258,55 +258,54 @@ class _PaymentViewState extends State<PaymentView> {
+ 
+     // A dead token cannot edit an order any more than it can pay for one.
+     if (payment.errorStatusCode == 401) {
+       _endSession(auth, navigator, messenger, message);
+       return;
+     }
+ 
+     // The same 409 Batal gets, and it means the same thing: the sale is no
+     // longer pending, so the server has already paid it or already cancelled
+     // it. There is no order left to edit, so close the sale out instead of
+-    // reopening the cart - editing a sale whose money is already in is how a
++    // keeping the order - editing a sale whose money is already in is how a
+     // till ends the day short.
+     if (payment.errorStatusCode == 409) {
+       await _endSale(catalog, navigator, messenger, message);
+       return;
+     }
+ 
+     messenger.showSnackBar(SnackBar(content: Text(message)));
+   }
+ 
+   /// The sale is over, however it ended: empty the cart, reload the stock it
+   /// used up, and go back to the catalogue with [message].
+   ///
+   /// The pop comes before the reload so a dead server cannot hold the cashier
+   /// on this screen for the ten seconds the request takes to time out.
+   ///
+-  /// popUntil, not pop: the cart sits between this screen and the catalogue
+-  /// so "Ubah pesanan" can return to it, and a finished sale must not land
+-  /// the cashier on the cart it just emptied.
++  /// popUntil, not pop: a finished sale lands the cashier on the order screen,
++  /// the first route, whatever else may be stacked above it.
+   Future<void> _endSale(
+     CatalogViewModel catalog,
+     NavigatorState navigator,
+     ScaffoldMessengerState messenger,
+     String message,
+   ) async {
+     navigator.popUntil((route) => route.isFirst);
+     messenger.showSnackBar(SnackBar(content: Text(message)));
+ 
+     await catalog.finishSale();
+ 
+     // The reload can fail, and the catalogue only shows its own error message
+     // when the grid is empty. Without this the cashier is returned to a
+     // catalogue still showing PRE-SALE stock with nothing saying the numbers
+     // can no longer be confirmed, and keeps selling against them. Same
+-    // SnackBar, same reason as catalog_view.dart's _refresh().
++    // SnackBar, same reason as home_view.dart's _refresh().
+     final failure = catalog.errorMessage;
+     if (failure != null) {
+       // Replace the outcome message rather than queueing behind it: a SnackBar
+       // shown while another is already visible waits for that one to time out,
+       // about four seconds, by which time the cashier has looked away. But the
+       // outcome still matters - the sale really did end - so this says both
+       // facts in one line instead of losing one of them.
+       messenger.removeCurrentSnackBar();
+       messenger.showSnackBar(
+         SnackBar(
+diff --git a/mobile/lib/views/widgets/app_shell.dart b/mobile/lib/views/widgets/app_shell.dart
+index 1ee68a7..776c52f 100644
+--- a/mobile/lib/views/widgets/app_shell.dart
++++ b/mobile/lib/views/widgets/app_shell.dart
+@@ -10,20 +10,23 @@ const double minimumShellWidth = 1024;
+ 
+ const double _sidebarWidth = 200;
+ const double _panelWidth = 320;
+ 
+ /// The frame around the working screen: the sidebar on the left, [content] in
+ /// the middle and [panel] on the right.
+ ///
+ /// A window narrower than [minimumShellWidth] gets a message instead, and
+ /// neither [content] nor [panel] is built. Their widget state is therefore
+ /// lost, so anything that must survive a resize has to be held above the shell.
++///
++/// The [Scaffold] sits under the content column only. A SnackBar therefore
++/// appears there, whoever shows it, and never covers the foot of the panel.
+ class AppShell extends StatelessWidget {
+   const AppShell({
+     super.key,
+     required this.section,
+     required this.onSection,
+     required this.cashierName,
+     required this.onLogout,
+     required this.content,
+     required this.panel,
+   });
+@@ -31,57 +34,58 @@ class AppShell extends StatelessWidget {
+   /// The section highlighted in the sidebar.
+   final AppSection section;
+   final ValueChanged<AppSection> onSection;
+   final String cashierName;
+   final VoidCallback onLogout;
+   final Widget content;
+   final Widget panel;
+ 
+   @override
+   Widget build(BuildContext context) {
+-    return Scaffold(
+-      body: LayoutBuilder(
+-        builder: (context, constraints) {
+-          if (constraints.maxWidth < minimumShellWidth) {
+-            return const _TooNarrow();
+-          }
+-
+-          return Row(
+-            crossAxisAlignment: CrossAxisAlignment.stretch,
+-            children: [
+-              SizedBox(
+-                key: const ValueKey('shell-sidebar'),
+-                width: _sidebarWidth,
+-                child: _Sidebar(
+-                  section: section,
+-                  onSection: onSection,
+-                  cashierName: cashierName,
+-                  onLogout: onLogout,
+-                ),
++    return LayoutBuilder(
++      builder: (context, constraints) {
++        if (constraints.maxWidth < minimumShellWidth) {
++          // Still a Scaffold: a SnackBar needs one to be shown on.
++          return const Scaffold(body: _TooNarrow());
++        }
++
++        return Row(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            SizedBox(
++              key: const ValueKey('shell-sidebar'),
++              width: _sidebarWidth,
++              child: _Sidebar(
++                section: section,
++                onSection: onSection,
++                cashierName: cashierName,
++                onLogout: onLogout,
+               ),
+-              // There is no AppBar, so each column keeps clear of the status
+-              // bar and the screen edges by itself.
+-              Expanded(
+-                child: SafeArea(left: false, right: false, child: content),
++            ),
++            // There is no AppBar, so each column keeps clear of the status
++            // bar and the screen edges by itself.
++            Expanded(
++              child: Scaffold(
++                body: SafeArea(left: false, right: false, child: content),
+               ),
+-              SizedBox(
+-                key: const ValueKey('shell-panel'),
+-                width: _panelWidth,
+-                child: Material(
+-                  color: AppColors.card,
+-                  child: SafeArea(left: false, child: panel),
+-                ),
++            ),
++            SizedBox(
++              key: const ValueKey('shell-panel'),
++              width: _panelWidth,
++              child: Material(
++                color: AppColors.card,
++                child: SafeArea(left: false, child: panel),
+               ),
+-            ],
+-          );
+-        },
+-      ),
++            ),
++          ],
++        );
++      },
+     );
+   }
+ }
+ 
+ class _Sidebar extends StatelessWidget {
+   const _Sidebar({
+     required this.section,
+     required this.onSection,
+     required this.cashierName,
+     required this.onLogout,
+diff --git a/mobile/lib/views/widgets/cart_bar.dart b/mobile/lib/views/widgets/cart_bar.dart
+deleted file mode 100644
+index 0b14b85..0000000
+--- a/mobile/lib/views/widgets/cart_bar.dart
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-
+-import '../../format.dart';
+-
+-/// The strip pinned to the bottom of the catalogue: what is in the cart.
+-class CartBar extends StatelessWidget {
+-  const CartBar({
+-    super.key,
+-    required this.itemCount,
+-    required this.total,
+-    required this.onTap,
+-  });
+-
+-  final int itemCount;
+-  final int total;
+-
+-  /// Called when the bar is tapped. The bar ignores taps while the cart is
+-  /// empty (itemCount == 0), and a null onTap makes it inert too.
+-  final VoidCallback? onTap;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final enabled = itemCount > 0 && onTap != null;
+-    final scheme = Theme.of(context).colorScheme;
+-
+-    return Material(
+-      color: enabled ? scheme.primary : Colors.grey.shade300,
+-      child: InkWell(
+-        onTap: enabled ? onTap : null,
+-        child: SafeArea(
+-          child: Padding(
+-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+-            child: DefaultTextStyle.merge(
+-              style: TextStyle(
+-                fontSize: 16,
+-                fontWeight: FontWeight.bold,
+-                color: enabled ? scheme.onPrimary : Colors.black45,
+-              ),
+-              child: Row(
+-                children: [
+-                  Expanded(child: Text('$itemCount item')),
+-                  Expanded(
+-                    child: Text(formatRupiah(total), textAlign: TextAlign.center),
+-                  ),
+-                  const Expanded(
+-                    child: Text('Lihat Keranjang', textAlign: TextAlign.right),
+-                  ),
+-                ],
+-              ),
+-            ),
+-          ),
+-        ),
+-      ),
+-    );
+-  }
+-}
+diff --git a/mobile/lib/views/widgets/catalog_pane.dart b/mobile/lib/views/widgets/catalog_pane.dart
+new file mode 100644
+index 0000000..e47817b
+--- /dev/null
++++ b/mobile/lib/views/widgets/catalog_pane.dart
+@@ -0,0 +1,133 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++import '../../models/menu_item.dart';
++import '../../viewmodels/catalog_view_model.dart';
++import 'menu_card.dart';
++
++/// The two halves of the menu the cashier switches between.
++enum MenuCategory { makanan, minuman }
++
++/// The content column of the working screen: the title, the category picker,
++/// Muat ulang, and the grid of menu cards.
++///
++/// It holds no state of its own. The shell stops building it in a window that
++/// is too narrow, so the chosen [category] is kept by the caller.
++class CatalogPane extends StatelessWidget {
++  const CatalogPane({
++    super.key,
++    required this.category,
++    required this.onCategory,
++    required this.onRefresh,
++  });
++
++  final MenuCategory category;
++  final ValueChanged<MenuCategory> onCategory;
++
++  /// Called by Muat ulang, which is disabled while the menu is loading.
++  final VoidCallback onRefresh;
++
++  @override
++  Widget build(BuildContext context) {
++    final catalog = context.watch<CatalogViewModel>();
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Padding(
++          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
++          child: Row(
++            children: [
++              Expanded(
++                child: Text(
++                  'Katalog',
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                  style: Theme.of(context).textTheme.titleLarge,
++                ),
++              ),
++              SegmentedButton<MenuCategory>(
++                segments: const [
++                  ButtonSegment(
++                    value: MenuCategory.makanan,
++                    label: Text('Makanan'),
++                  ),
++                  ButtonSegment(
++                    value: MenuCategory.minuman,
++                    label: Text('Minuman'),
++                  ),
++                ],
++                selected: {category},
++                onSelectionChanged: (selection) => onCategory(selection.single),
++              ),
++              const SizedBox(width: 8),
++              // The only way to see stock changed outside the app. Reloading
++              // the browser page instead would drop the token and log out.
++              IconButton(
++                icon: const Icon(Icons.refresh),
++                tooltip: 'Muat ulang',
++                onPressed: catalog.isLoading ? null : onRefresh,
++              ),
++            ],
++          ),
++        ),
++        Expanded(child: _buildBody(catalog)),
++      ],
++    );
++  }
++
++  Widget _buildBody(CatalogViewModel catalog) {
++    final isEmpty = catalog.foods.isEmpty && catalog.drinks.isEmpty;
++
++    if (catalog.isLoading && isEmpty) {
++      return const Center(child: CircularProgressIndicator());
++    }
++
++    if (catalog.errorMessage != null && isEmpty) {
++      return Center(
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          children: [
++            Text(catalog.errorMessage!),
++            const SizedBox(height: 12),
++            FilledButton(
++              onPressed: catalog.loadMenuItems,
++              child: const Text('Coba lagi'),
++            ),
++          ],
++        ),
++      );
++    }
++
++    return _buildGrid(
++      catalog,
++      category == MenuCategory.makanan ? catalog.foods : catalog.drinks,
++    );
++  }
++
++  Widget _buildGrid(CatalogViewModel catalog, List<MenuItem> items) {
++    return GridView.builder(
++      // One scroll position per category: switching starts at the top.
++      key: ValueKey(category),
++      padding: const EdgeInsets.all(12),
++      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
++        maxCrossAxisExtent: 190,
++        crossAxisSpacing: 12,
++        mainAxisSpacing: 12,
++        // Room for a 4:3 photo and the text under it in the narrowest card
++        // this grid makes, about 142 wide. A ratio much above this squeezes
++        // the photo there.
++        childAspectRatio: 0.68,
++      ),
++      itemCount: items.length,
++      itemBuilder: (context, index) {
++        final item = items[index];
++        return MenuCard(
++          item: item,
++          quantityInCart: catalog.quantityOf(item),
++          onTap: () => catalog.addToCart(item),
++        );
++      },
++    );
++  }
++}
+diff --git a/mobile/test/app_shell_test.dart b/mobile/test/app_shell_test.dart
+index dac26a6..f64cd1f 100644
+--- a/mobile/test/app_shell_test.dart
++++ b/mobile/test/app_shell_test.dart
+@@ -204,20 +204,39 @@ void main() {
+     await tester.pumpWidget(
+       _app(cashierName: 'Raden Mas Soerjo Adiningrat Prawirodirdjo Kusumo'),
+     );
+ 
+     expect(tester.takeException(), isNull);
+     expect(tester.getSize(find.byKey(_sidebar)).width, 200);
+     expect(tester.getSize(find.byKey(_panel)).width, 320);
+     expect(find.text(_narrowMessage), findsNothing);
+   });
+ 
++  // The panel ends in the total and Bayar, which a message must not hide.
++  testWidgets('a SnackBar appears under the content, not over the panel', (
++    tester,
++  ) async {
++    _setSurface(tester, 1280, 800);
++    await tester.pumpWidget(_app());
++
++    tester
++        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
++        .showSnackBar(const SnackBar(content: Text('pesan')));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(SnackBar), findsOneWidget);
++    final snackBar = tester.getRect(find.byType(SnackBar));
++    expect(snackBar.left, 200);
++    expect(snackBar.right, 960);
++    expect(snackBar.bottom, 800);
++  });
++
+   testWidgets('below 1024 only the message is built', (tester) async {
+     _setSurface(tester, 1023, 800);
+     var builds = 0;
+     Widget marker(String text) => Builder(
+       builder: (_) {
+         builds++;
+         return Text(text);
+       },
+     );
+ 
+diff --git a/mobile/test/catalog_view_test.dart b/mobile/test/catalog_view_test.dart
+deleted file mode 100644
+index 6ab5a5d..0000000
+--- a/mobile/test/catalog_view_test.dart
++++ /dev/null
+@@ -1,83 +0,0 @@
+-import 'dart:convert';
+-
+-import 'package:flutter_test/flutter_test.dart';
+-import 'package:http/http.dart' as http;
+-import 'package:http/testing.dart';
+-import 'package:kantin_pos/services/api_service.dart';
+-import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+-import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+-import 'package:kantin_pos/views/catalog_view.dart';
+-import 'package:material_ui/material_ui.dart';
+-import 'package:provider/provider.dart';
+-
+-const _jsonHeaders = {'content-type': 'application/json'};
+-
+-final _menuJson = jsonEncode({
+-  'data': [
+-    {
+-      'id': 1,
+-      'name': 'Nasi Goreng',
+-      'category': 'food',
+-      'price': 10000,
+-      'stock': 15,
+-    },
+-    {
+-      'id': 2,
+-      'name': 'Es Teh Manis',
+-      'category': 'drink',
+-      'price': 3000,
+-      'stock': 40,
+-    },
+-  ],
+-});
+-
+-/// The catalogue inside the same provider tree main.dart builds: the view
+-/// model lives ABOVE MaterialApp, which is what makes the first load happen
+-/// while listeners already exist.
+-Widget _app(ApiService api) {
+-  return MultiProvider(
+-    providers: [
+-      Provider<ApiService>.value(value: api),
+-      ChangeNotifierProvider(create: (_) => AuthViewModel(api)),
+-      ChangeNotifierProvider(create: (_) => CatalogViewModel(api)),
+-    ],
+-    child: const MaterialApp(home: CatalogView()),
+-  );
+-}
+-
+-void main() {
+-  testWidgets('opening the catalogue does not throw during the first build',
+-      (tester) async {
+-    final api = ApiService(
+-      client: MockClient((_) async => http.Response(_menuJson, 200,
+-          headers: _jsonHeaders)),
+-    );
+-
+-    await tester.pumpWidget(_app(api));
+-
+-    // The regression this pins: CatalogView used to call loadMenuItems()
+-    // straight from initState, which notifies listeners while Flutter is
+-    // still building. Flutter reports that as "setState() or
+-    // markNeedsBuild() called during build". It is caught by the framework,
+-    // so the catalogue still appears and every view model test still passes
+-    // — the only evidence is a red exception on every single app start.
+-    expect(tester.takeException(), isNull);
+-
+-    await tester.pumpAndSettle();
+-    expect(tester.takeException(), isNull);
+-  });
+-
+-  testWidgets('the catalogue shows what the server returned', (tester) async {
+-    final api = ApiService(
+-      client: MockClient((_) async => http.Response(_menuJson, 200,
+-          headers: _jsonHeaders)),
+-    );
+-
+-    await tester.pumpWidget(_app(api));
+-    await tester.pumpAndSettle();
+-
+-    expect(find.text('Nasi Goreng'), findsOneWidget);
+-    expect(find.text('Sisa 15'), findsOneWidget);
+-    expect(find.text('Rp10.000'), findsOneWidget);
+-  });
+-}
+diff --git a/mobile/test/home_view_test.dart b/mobile/test/home_view_test.dart
+new file mode 100644
+index 0000000..efea851
+--- /dev/null
++++ b/mobile/test/home_view_test.dart
+@@ -0,0 +1,583 @@
++import 'dart:async';
++import 'dart:convert';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:kantin_pos/services/api_service.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:kantin_pos/viewmodels/auth_view_model.dart';
++import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
++import 'package:kantin_pos/views/history_view.dart';
++import 'package:kantin_pos/views/home_view.dart';
++import 'package:kantin_pos/views/payment_view.dart';
++import 'package:kantin_pos/views/widgets/app_shell.dart';
++import 'package:kantin_pos/views/widgets/menu_card.dart';
++import 'package:kantin_pos/views/widgets/menu_image.dart';
++import 'package:kantin_pos/views/widgets/order_panel.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++const _jsonHeaders = {'content-type': 'application/json'};
++
++Map<String, Object> _item(
++  int id,
++  String name, {
++  String category = 'food',
++  int price = 10000,
++  int stock = 15,
++}) {
++  return {
++    'id': id,
++    'name': name,
++    'category': category,
++    'price': price,
++    'stock': stock,
++  };
++}
++
++String _menu(List<Map<String, Object>> items) => jsonEncode({'data': items});
++
++final _menuJson = _menu([
++  _item(1, 'Nasi Goreng'),
++  _item(2, 'Es Teh Manis', category: 'drink', price: 3000, stock: 40),
++]);
++
++/// The server's answer about sale 8, in the given state.
++String _saleJson(String status) {
++  return jsonEncode({
++    'data': {
++      'id': 8,
++      'status': status,
++      'total': 10000,
++      'paid_at': status == 'paid' ? '2026-11-14T21:10:30+07:00' : null,
++      'items': <Object>[],
++    },
++  });
++}
++
++http.Response _ok(String body, [int status = 200]) {
++  return http.Response(body, status, headers: _jsonHeaders);
++}
++
++http.Response _boom() => _ok('{"message":"boom"}', 500);
++
++ApiService _api(FutureOr<http.Response> Function(http.Request) answer) {
++  return ApiService(client: MockClient((request) async => answer(request)));
++}
++
++/// A server that only knows the menu.
++ApiService _menuApi([String? menu]) => _api((_) => _ok(menu ?? _menuJson));
++
++/// The working screen inside the same provider tree main.dart builds: the view
++/// model lives ABOVE MaterialApp, which is what makes the first load happen
++/// while listeners already exist.
++Widget _app(ApiService api, {AuthViewModel? auth}) {
++  return MultiProvider(
++    providers: [
++      Provider<ApiService>.value(value: api),
++      ChangeNotifierProvider(create: (_) => auth ?? AuthViewModel(api)),
++      ChangeNotifierProvider(create: (_) => CatalogViewModel(api)),
++    ],
++    child: MaterialApp(theme: buildAppTheme(), home: const HomeView()),
++  );
++}
++
++/// The reference tablet, unless a test asks for another width.
++void _setSurface(WidgetTester tester, [double width = 1280]) {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = Size(width, 800);
++  addTearDown(tester.view.reset);
++}
++
++Future<void> _open(
++  WidgetTester tester,
++  ApiService api, {
++  double width = 1280,
++  AuthViewModel? auth,
++}) async {
++  _setSurface(tester, width);
++  await tester.pumpWidget(_app(api, auth: auth));
++  await tester.pumpAndSettle();
++}
++
++CatalogViewModel _catalog(WidgetTester tester) {
++  return tester.element(find.byType(HomeView)).read<CatalogViewModel>();
++}
++
++Finder _card(String name) => find.widgetWithText(MenuCard, name);
++
++Finder _inPanel(Finder finder) {
++  return find.descendant(of: find.byType(OrderPanel), matching: finder);
++}
++
++final Finder _payButton = _inPanel(find.byType(FilledButton));
++
++bool _refreshEnabled(WidgetTester tester) {
++  final button = find.ancestor(
++    of: find.byTooltip('Muat ulang'),
++    matching: find.byType(IconButton),
++  );
++  return tester.widget<IconButton>(button).onPressed != null;
++}
++
++/// A SnackBar is up, inside the content column, and neither the total nor Bayar
++/// is under it.
++void _expectSnackBarClearOfPanel(
++  WidgetTester tester, {
++  required String total,
++  double width = 1280,
++}) {
++  expect(find.byType(SnackBar), findsOneWidget);
++  final snackBar = tester.getRect(find.byType(SnackBar));
++  expect(snackBar.height, greaterThan(0));
++  expect(snackBar.left, greaterThanOrEqualTo(200));
++  expect(snackBar.right, lessThanOrEqualTo(width - 320));
++
++  // Last: with one line in the order, its price can read the same as the total.
++  final amount = _inPanel(find.text(total)).last;
++  expect(amount.hitTestable(), findsOneWidget);
++  expect(_payButton.hitTestable(), findsOneWidget);
++  expect(snackBar.overlaps(tester.getRect(amount)), isFalse);
++  expect(snackBar.overlaps(tester.getRect(_payButton)), isFalse);
++}
++
++void main() {
++  testWidgets('opening the catalogue does not throw during the first build', (
++    tester,
++  ) async {
++    _setSurface(tester);
++
++    await tester.pumpWidget(_app(_menuApi()));
++
++    // The regression this pins: the screen used to call loadMenuItems()
++    // straight from initState, which notifies listeners while Flutter is
++    // still building. Flutter reports that as "setState() or
++    // markNeedsBuild() called during build". It is caught by the framework,
++    // so the catalogue still appears and every view model test still passes
++    // — the only evidence is a red exception on every single app start.
++    expect(tester.takeException(), isNull);
++
++    await tester.pumpAndSettle();
++    expect(tester.takeException(), isNull);
++  });
++
++  testWidgets('the catalogue shows what the server returned', (tester) async {
++    await _open(tester, _menuApi());
++
++    expect(find.text('Nasi Goreng'), findsOneWidget);
++    expect(find.text('Sisa 15'), findsOneWidget);
++    expect(find.text('Rp10.000'), findsOneWidget);
++  });
++
++  testWidgets('four columns at 1280', (tester) async {
++    await _open(
++      tester,
++      _menuApi(_menu([for (var i = 1; i <= 8; i++) _item(i, 'Menu $i')])),
++    );
++
++    double top(int i) => tester.getTopLeft(_card('Menu $i')).dy;
++
++    expect([top(2), top(3), top(4)], everyElement(top(1)));
++    expect(top(5), greaterThan(top(1)));
++  });
++
++  testWidgets('cards keep a 4:3 photo and nothing overflows at any width', (
++    tester,
++  ) async {
++    const longName = 'Nasi Ayam Geprek Spesial Sambal Matah Level Lima';
++    await _open(
++      tester,
++      _menuApi(
++        _menu([
++          _item(1, longName),
++          _item(2, '$longName Habis', stock: 0),
++          for (var i = 3; i <= 8; i++) _item(i, 'Menu $i'),
++        ]),
++      ),
++    );
++
++    // 1151 is about where a fourth column first fits, so the cards are at
++    // their narrowest there.
++    const widths = <double>[
++      1024,
++      1100,
++      1150,
++      1151,
++      1152,
++      1280,
++      1353,
++      1354,
++      1920,
++    ];
++    for (final width in widths) {
++      tester.view.physicalSize = Size(width, 800);
++      await tester.pumpAndSettle();
++
++      expect(tester.takeException(), isNull, reason: 'width $width');
++      final photos = find.byType(MenuImage);
++      expect(photos, findsAtLeastNWidgets(3), reason: 'width $width');
++      for (var i = 0; i < photos.evaluate().length; i++) {
++        final size = tester.getSize(photos.at(i));
++        expect(
++          size.height,
++          closeTo(size.width * 3 / 4, 0.5),
++          reason: 'width $width, photo $i is $size',
++        );
++      }
++    }
++  });
++
++  testWidgets('Makanan and Minuman switch the grid', (tester) async {
++    await _open(tester, _menuApi());
++
++    expect(_card('Nasi Goreng'), findsOneWidget);
++    expect(_card('Es Teh Manis'), findsNothing);
++
++    await tester.tap(find.text('Minuman'));
++    await tester.pumpAndSettle();
++
++    expect(_card('Nasi Goreng'), findsNothing);
++    expect(_card('Es Teh Manis'), findsOneWidget);
++
++    await tester.tap(find.text('Makanan'));
++    await tester.pumpAndSettle();
++
++    expect(_card('Nasi Goreng'), findsOneWidget);
++    expect(_card('Es Teh Manis'), findsNothing);
++  });
++
++  testWidgets('tapping a card adds it to the order beside the catalogue', (
++    tester,
++  ) async {
++    await _open(tester, _menuApi());
++
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.pumpAndSettle();
++
++    expect(_inPanel(find.text('Rp10.000 × 2  =  Rp20.000')), findsOneWidget);
++    // The badge on the card.
++    expect(
++      find.descendant(of: _card('Nasi Goreng'), matching: find.text('2')),
++      findsOneWidget,
++    );
++  });
++
++  testWidgets('the first load shows a spinner and blocks Muat ulang', (
++    tester,
++  ) async {
++    _setSurface(tester);
++    final response = Completer<http.Response>();
++    await tester.pumpWidget(_app(_api((_) => response.future)));
++    await tester.pump();
++
++    expect(find.byType(CircularProgressIndicator), findsOneWidget);
++    expect(_refreshEnabled(tester), isFalse);
++
++    response.complete(_ok(_menuJson));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++    expect(_refreshEnabled(tester), isTrue);
++    expect(_card('Nasi Goreng'), findsOneWidget);
++  });
++
++  testWidgets('a failed first load offers Coba lagi, which loads', (
++    tester,
++  ) async {
++    var calls = 0;
++    await _open(tester, _api((_) => ++calls == 1 ? _boom() : _ok(_menuJson)));
++
++    expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
++    // The message is already where the grid would be.
++    expect(find.byType(SnackBar), findsNothing);
++
++    await tester.tap(find.text('Coba lagi'));
++    await tester.pumpAndSettle();
++
++    expect(find.textContaining('Server sedang bermasalah'), findsNothing);
++    expect(_card('Nasi Goreng'), findsOneWidget);
++  });
++
++  testWidgets('Muat ulang shows the stock the server has now', (tester) async {
++    var calls = 0;
++    await _open(
++      tester,
++      _api(
++        (_) => _ok(
++          ++calls == 1 ? _menuJson : _menu([_item(1, 'Nasi Goreng', stock: 7)]),
++        ),
++      ),
++    );
++
++    await tester.tap(find.byTooltip('Muat ulang'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('Sisa 7'), findsOneWidget);
++    expect(find.byType(SnackBar), findsNothing);
++  });
++
++  testWidgets('a failed Muat ulang with nothing on screen says so in place', (
++    tester,
++  ) async {
++    await _open(tester, _api((_) => _boom()));
++
++    await tester.tap(find.byTooltip('Muat ulang'));
++    await tester.pumpAndSettle();
++
++    expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
++    expect(find.byType(SnackBar), findsNothing);
++  });
++
++  for (final width in <double>[1024, 1280]) {
++    testWidgets('a failed Muat ulang keeps the grid, with a SnackBar clear of '
++        'Bayar, at $width', (tester) async {
++      var calls = 0;
++      await _open(
++        tester,
++        _api((_) => ++calls == 1 ? _ok(_menuJson) : _boom()),
++        width: width,
++      );
++      await tester.tap(_card('Nasi Goreng'));
++
++      await tester.tap(find.byTooltip('Muat ulang'));
++      await tester.pumpAndSettle();
++
++      expect(_card('Nasi Goreng'), findsOneWidget);
++      expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
++      _expectSnackBarClearOfPanel(tester, total: 'Rp10.000', width: width);
++    });
++
++    testWidgets('a refused Bayar keeps the order, with a SnackBar clear of '
++        'it, at $width', (tester) async {
++      var sales = 0;
++      await _open(
++        tester,
++        _api((request) {
++          if (request.method != 'POST') return _ok(_menuJson);
++          sales++;
++          return _boom();
++        }),
++        width: width,
++      );
++      await tester.tap(_card('Nasi Goreng'));
++      await tester.pump();
++
++      await tester.tap(_payButton);
++      await tester.pumpAndSettle();
++
++      expect(find.byType(PaymentView), findsNothing);
++      expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
++      expect(_catalog(tester).cartItemCount, 1);
++      _expectSnackBarClearOfPanel(tester, total: 'Rp10.000', width: width);
++
++      // Bayar still works with the message up.
++      await tester.tap(_payButton);
++      await tester.pumpAndSettle();
++      expect(sales, 2);
++    });
++  }
++
++  testWidgets('Bayar claims the sale and opens the payment screen', (
++    tester,
++  ) async {
++    final posted = <Object?>[];
++    await _open(
++      tester,
++      _api((request) {
++        if (request.method != 'POST') return _ok(_menuJson);
++        posted.add(jsonDecode(request.body));
++        return _ok(_saleJson('pending'), 201);
++      }),
++    );
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.pump();
++
++    await tester.tap(_payButton);
++    await tester.pumpAndSettle();
++
++    expect(posted, [
++      {
++        'items': [
++          {'menu_item_id': 1, 'quantity': 1},
++        ],
++      },
++    ]);
++    final payment = tester.widget<PaymentView>(find.byType(PaymentView));
++    expect(payment.transaction.id, 8);
++    expect(find.byType(SnackBar), findsNothing);
++  });
++
++  testWidgets('the SnackBar after a finished sale stays clear of the panel', (
++    tester,
++  ) async {
++    await _open(
++      tester,
++      _api((request) {
++        if (request.method != 'POST') return _ok(_menuJson);
++        if (request.url.path.endsWith('/complete')) {
++          return _ok(_saleJson('paid'));
++        }
++        return _ok(_saleJson('pending'), 201);
++      }),
++    );
++    await tester.tap(_card('Nasi Goreng'));
++    await tester.pump();
++    await tester.tap(_payButton);
++    await tester.pumpAndSettle();
++
++    await tester.tap(find.text('Selesai'));
++    await tester.pumpAndSettle();
++
++    expect(find.byType(PaymentView), findsNothing);
++    expect(find.text('Transaksi selesai.'), findsOneWidget);
++    _expectSnackBarClearOfPanel(tester, total: 'Rp0');
++  });
++
++  testWidgets(
++    'the stale stock SnackBar after Ubah pesanan leaves Bayar usable',
++    (tester) async {
++      var menuCalls = 0;
++      var sales = 0;
++      await _open(
++        tester,
++        _api((request) {
++          if (request.method != 'POST') {
++            return ++menuCalls == 1 ? _ok(_menuJson) : _boom();
++          }
++          if (request.url.path.endsWith('/cancel')) {
++            return _ok(_saleJson('failed'));
++          }
++          sales++;
++          return _ok(_saleJson('pending'), 201);
++        }),
++        width: 1024,
++      );
++      await tester.tap(_card('Nasi Goreng'));
++      await tester.pump();
++      await tester.tap(_payButton);
++      await tester.pumpAndSettle();
++
++      await tester.tap(find.text('Ubah pesanan'));
++      await tester.pumpAndSettle();
++
++      expect(
++        find.textContaining('Stok di layar mungkin sudah usang'),
++        findsOneWidget,
++      );
++      _expectSnackBarClearOfPanel(tester, total: 'Rp10.000', width: 1024);
++
++      await tester.tap(_payButton);
++      await tester.pumpAndSettle();
++      expect(sales, 2);
++    },
++  );
++
++  // Review Focus 5.
++  testWidgets('shrinking the window and restoring it keeps tab and order', (
++    tester,
++  ) async {
++    var menuCalls = 0;
++    await _open(
++      tester,
++      _api((_) {
++        menuCalls++;
++        return _ok(_menuJson);
++      }),
++    );
++    await tester.tap(find.text('Minuman'));
++    await tester.pumpAndSettle();
++    await tester.tap(_card('Es Teh Manis'));
++    await tester.tap(_card('Es Teh Manis'));
++    await tester.pumpAndSettle();
++
++    tester.view.physicalSize = const Size(1000, 800);
++    await tester.pumpAndSettle();
++
++    expect(find.textContaining('Layar terlalu sempit'), findsOneWidget);
++    expect(find.byType(MenuCard), findsNothing);
++    expect(find.byType(OrderPanel), findsNothing);
++
++    tester.view.physicalSize = const Size(1280, 800);
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    expect(_card('Es Teh Manis'), findsOneWidget);
++    expect(_card('Nasi Goreng'), findsNothing);
++    expect(_inPanel(find.text('Rp3.000 × 2  =  Rp6.000')), findsOneWidget);
++    expect(_catalog(tester).cartItemCount, 2);
++    // Coming back is not a fresh visit.
++    expect(menuCalls, 1);
++  });
++
++  testWidgets('resizing while a SnackBar is up does not break', (tester) async {
++    var calls = 0;
++    await _open(tester, _api((_) => ++calls == 1 ? _ok(_menuJson) : _boom()));
++    await tester.tap(find.byTooltip('Muat ulang'));
++    await tester.pumpAndSettle();
++
++    tester.view.physicalSize = const Size(1000, 800);
++    await tester.pumpAndSettle();
++    expect(tester.takeException(), isNull);
++    expect(find.byType(SnackBar), findsOneWidget);
++
++    tester.view.physicalSize = const Size(1280, 800);
++    await tester.pumpAndSettle();
++    expect(tester.takeException(), isNull);
++    _expectSnackBarClearOfPanel(tester, total: 'Rp0');
++  });
++
++  testWidgets('Riwayat opens the history and Back returns to the catalogue', (
++    tester,
++  ) async {
++    await _open(
++      tester,
++      _api(
++        (request) => request.url.path.endsWith('/transactions')
++            ? _boom()
++            : _ok(_menuJson),
++      ),
++    );
++
++    await tester.tap(find.text('Riwayat'));
++    await tester.pumpAndSettle();
++    expect(find.byType(HistoryView), findsOneWidget);
++
++    await tester.pageBack();
++    await tester.pumpAndSettle();
++
++    expect(find.byType(HistoryView), findsNothing);
++    expect(_card('Nasi Goreng'), findsOneWidget);
++    expect(
++      tester.widget<AppShell>(find.byType(AppShell)).section,
++      AppSection.katalog,
++    );
++  });
++
++  testWidgets('the sidebar names the cashier and Keluar logs out', (
++    tester,
++  ) async {
++    final api = _api((request) {
++      if (request.url.path.endsWith('/login')) {
++        return _ok(
++          jsonEncode({
++            'token': '1|testtoken',
++            'user': {'id': 1, 'name': 'Siti Aminah', 'username': 'kasir'},
++          }),
++        );
++      }
++      return _ok(_menuJson);
++    });
++    final auth = AuthViewModel(api);
++    await auth.login('kasir', 'kasir123');
++    await _open(tester, api, auth: auth);
++    expect(find.text('Siti Aminah'), findsOneWidget);
++
++    await tester.tap(find.text('Keluar'));
++    await tester.pumpAndSettle();
++
++    expect(auth.isLoggedIn, isFalse);
++    expect(api.token, isNull);
++  });
++}
+diff --git a/mobile/test/payment_view_test.dart b/mobile/test/payment_view_test.dart
+index c988acd..1d3d573 100644
+--- a/mobile/test/payment_view_test.dart
++++ b/mobile/test/payment_view_test.dart
+@@ -1,23 +1,23 @@
+ import 'dart:convert';
+ 
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:http/testing.dart';
+-import 'package:kantin_pos/models/transaction.dart';
+ import 'package:kantin_pos/services/api_service.dart';
+ import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+ import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+-import 'package:kantin_pos/views/cart_view.dart';
+-import 'package:kantin_pos/views/catalog_view.dart';
++import 'package:kantin_pos/views/home_view.dart';
+ import 'package:kantin_pos/views/login_view.dart';
+ import 'package:kantin_pos/views/payment_view.dart';
++import 'package:kantin_pos/views/widgets/menu_card.dart';
++import 'package:kantin_pos/views/widgets/order_panel.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+ const _jsonHeaders = {'content-type': 'application/json'};
+ 
+ final _menuJson = jsonEncode({
+   'data': [
+     {
+       'id': 1,
+       'name': 'Nasi Goreng',
+@@ -72,84 +72,97 @@ final _cancelledJson = jsonEncode({
+     'total': 23000,
+     'paid_at': null,
+     'items': [],
+   },
+ });
+ 
+ /// What the backend answers when the token is gone, for example after a
+ /// migrate:fresh --seed under a running app.
+ final _unauthenticatedJson = jsonEncode({'message': 'Unauthenticated.'});
+ 
+-/// The sale the payment screen is opened for: created by the server, pending.
+-const _pending = Transaction(
+-  id: 8,
+-  status: 'pending',
+-  total: 23000,
+-  paidAt: null,
+-  items: [],
+-);
++/// The server's answer to Bayar: the sale the payment screen is opened for.
++final _pendingJson = jsonEncode({
++  'data': {
++    'id': 8,
++    'status': 'pending',
++    'total': 23000,
++    'paid_at': null,
++    'items': [],
++  },
++});
+ 
++/// Bayar always creates the sale; [answer] decides everything else.
+ ApiService _api(http.Response Function(String path) answer) {
+-  return ApiService(client: MockClient((request) async => answer(request.url.path)));
++  return ApiService(client: MockClient((request) async {
++    final path = request.url.path;
++    if (request.method == 'POST' && path.endsWith('/transactions')) {
++      return http.Response(_pendingJson, 201, headers: _jsonHeaders);
++    }
++    return answer(path);
++  }));
+ }
+ 
+-/// main.dart's provider tree and its login/catalogue home swap, so a test can
+-/// see the app fall back to the login screen.
++/// main.dart's provider tree and its login/order screen home swap, so a test
++/// can see the app fall back to the login screen.
+ Widget _app(ApiService api, AuthViewModel auth, CatalogViewModel catalog) {
+   return MultiProvider(
+     providers: [
+       Provider<ApiService>.value(value: api),
+       ChangeNotifierProvider<AuthViewModel>.value(value: auth),
+       ChangeNotifierProvider<CatalogViewModel>.value(value: catalog),
+     ],
+     child: MaterialApp(
+       home: Consumer<AuthViewModel>(
+         builder: (context, auth, _) =>
+-            auth.isLoggedIn ? const CatalogView() : const LoginView(),
++            auth.isLoggedIn ? const HomeView() : const LoginView(),
+       ),
+     ),
+   );
+ }
+ 
+-/// Logs in, puts one item in the cart, then builds the same route stack the
+-/// real app has at the payment screen: catalogue, cart, payment. The cart in
+-/// the middle is what "Ubah pesanan" pops back to.
++/// Logs in, taps Nasi Goreng [quantity] times and presses the order panel's
++/// Bayar, the way the cashier gets to the payment screen. The order screen
++/// stays underneath: that is what "Ubah pesanan" pops back to.
+ Future<void> _openPayment(
+   WidgetTester tester,
+   ApiService api,
+   AuthViewModel auth,
+   CatalogViewModel catalog, {
+   int quantity = 1,
+ }) async {
++  // Wide enough for the three columns, and only 600 tall so the payment
++  // screen's three buttons are still exercised on a short window.
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = const Size(1280, 600);
++  addTearDown(tester.view.reset);
++
+   await auth.login('kasir', 'kasir123');
+   await tester.pumpWidget(_app(api, auth, catalog));
+   await tester.pumpAndSettle();
+ 
+   for (var i = 0; i < quantity; i++) {
+-    await tester.tap(find.text('Nasi Goreng'));
++    await tester.tap(find.widgetWithText(MenuCard, 'Nasi Goreng'));
+     await tester.pumpAndSettle();
+   }
+   expect(catalog.cartItemCount, quantity);
+ 
+-  final navigator = Navigator.of(tester.element(find.byType(CatalogView)));
+-  navigator.push(MaterialPageRoute(builder: (_) => const CartView()));
+-  await tester.pumpAndSettle();
+-
+-  navigator.push(
+-    MaterialPageRoute(builder: (_) => const PaymentView(transaction: _pending)),
+-  );
++  await tester.tap(_inPanel(find.text('Bayar')));
+   await tester.pumpAndSettle();
+   expect(find.byType(PaymentView), findsOneWidget);
+ }
+ 
++Finder _inPanel(Finder finder) {
++  return find.descendant(of: find.byType(OrderPanel), matching: finder);
++}
++
+ void main() {
+-  testWidgets('Ubah pesanan returns to the cart with the order still in it',
++  testWidgets('Ubah pesanan returns to the order with its lines still in it',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/menu-items')) {
+         return http.Response(_menuJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/cancel')) {
+         return http.Response(_cancelledJson, 200, headers: _jsonHeaders);
+@@ -162,21 +175,22 @@ void main() {
+     await _openPayment(tester, api, auth, catalog);
+ 
+     // The student asked for one more item, or the cashier mis-typed the
+     // quantity. The sale on the server is recorded as failed - the money
+     // trail keeps it - but the cart survives, because re-entering the whole
+     // order is the thing this button exists to avoid.
+     await tester.tap(find.text('Ubah pesanan'));
+     await tester.pumpAndSettle();
+ 
+     expect(find.byType(PaymentView), findsNothing);
+-    expect(find.byType(CartView), findsOneWidget);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Rp10.000 × 1  =  Rp10.000')), findsOneWidget);
+     expect(catalog.cartItemCount, 1);
+   });
+ 
+   testWidgets('Ubah pesanan re-checks the stock and clamps the order to it',
+       (tester) async {
+     var menuCalls = 0;
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+@@ -199,25 +213,26 @@ void main() {
+     final catalog = CatalogViewModel(api);
+ 
+     await _openPayment(tester, api, auth, catalog, quantity: 2);
+ 
+     await tester.tap(find.text('Ubah pesanan'));
+     await tester.pumpAndSettle();
+ 
+     // This is the "re-check the stock" half of the button. Without the
+     // reload the cashier would edit an order against the stale numbers the
+     // catalogue was holding, and only find out at Selesai.
+-    expect(find.byType(CartView), findsOneWidget);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Rp10.000 × 1  =  Rp10.000')), findsOneWidget);
+     expect(catalog.cartItemCount, 1);
+   });
+ 
+-  testWidgets('a 409 on Ubah pesanan closes the sale, it does not reopen the cart',
++  testWidgets('a 409 on Ubah pesanan closes the sale, it does not keep the order',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/menu-items')) {
+         return http.Response(_menuJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/cancel')) {
+         return http.Response(_notPendingJson, 409, headers: _jsonHeaders);
+@@ -229,23 +244,23 @@ void main() {
+ 
+     await _openPayment(tester, api, auth, catalog);
+ 
+     // The student had already paid. Letting the cashier edit an order whose
+     // money is in means a cash difference at closing time, so the sale is
+     // closed out and the cart is emptied - the opposite of the normal
+     // Ubah pesanan path.
+     await tester.tap(find.text('Ubah pesanan'));
+     await tester.pumpAndSettle();
+ 
+-    expect(find.byType(CartView), findsNothing);
+     expect(find.byType(PaymentView), findsNothing);
+-    expect(find.byType(CatalogView), findsOneWidget);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
+     expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
+     expect(catalog.cartItemCount, 0);
+   });
+ 
+   testWidgets('a 401 on Ubah pesanan falls back to the login screen',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+@@ -261,21 +276,21 @@ void main() {
+     final catalog = CatalogViewModel(api);
+ 
+     await _openPayment(tester, api, auth, catalog);
+ 
+     // A dead token cannot edit an order any more than it can pay for one,
+     // and this screen still has no back button of its own.
+     await tester.tap(find.text('Ubah pesanan'));
+     await tester.pumpAndSettle();
+ 
+     expect(find.byType(PaymentView), findsNothing);
+-    expect(find.byType(CartView), findsNothing);
++    expect(find.byType(HomeView), findsNothing);
+     expect(find.byType(LoginView), findsOneWidget);
+     expect(auth.isLoggedIn, isFalse);
+     expect(api.token, isNull);
+   });
+ 
+   testWidgets('a non-409 failure on Ubah pesanan keeps the payment screen',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+@@ -287,32 +302,32 @@ void main() {
+         return http.Response('{"message":"boom"}', 500, headers: _jsonHeaders);
+       }
+       return http.Response('{}', 500, headers: _jsonHeaders);
+     });
+     final auth = AuthViewModel(api);
+     final catalog = CatalogViewModel(api);
+ 
+     await _openPayment(tester, api, auth, catalog);
+ 
+     // The cancel never landed, so the sale may well still be `pending` on the
+-    // server. Going back to the cart would strand it AND let the cashier ring
++    // server. Going back to the order would strand it AND let the cashier ring
+     // a second sale for the same food. Only a 409 - which can only mean the
+     // sale is already over - may leave this screen.
+     await tester.tap(find.text('Ubah pesanan'));
+     await tester.pumpAndSettle();
+ 
+     expect(find.byType(PaymentView), findsOneWidget);
+     expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
+     expect(catalog.cartItemCount, 1);
+   });
+ 
+-  testWidgets('a 409 on Batal ends the sale and returns to the catalogue',
++  testWidgets('a 409 on Batal ends the sale and returns to the order screen',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/menu-items')) {
+         return http.Response(_menuJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/cancel')) {
+         return http.Response(_notPendingJson, 409, headers: _jsonHeaders);
+@@ -325,21 +340,22 @@ void main() {
+     await _openPayment(tester, api, auth, catalog);
+ 
+     // cancel() answers 409 only when the sale is no longer pending, so the
+     // sale is already over on the server. Staying here would trap the
+     // cashier: there is no back arrow and no back gesture, and Selesai
+     // answers 409 for the same reason.
+     await tester.tap(find.text('Batal'));
+     await tester.pumpAndSettle();
+ 
+     expect(find.byType(PaymentView), findsNothing);
+-    expect(find.byType(CatalogView), findsOneWidget);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
+     expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
+     expect(catalog.cartItemCount, 0);
+   });
+ 
+   testWidgets('a completed sale whose reload fails says the stock is stale',
+       (tester) async {
+     var menuCalls = 0;
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+@@ -362,21 +378,23 @@ void main() {
+     final catalog = CatalogViewModel(api);
+ 
+     await _openPayment(tester, api, auth, catalog);
+ 
+     await tester.tap(find.text('Selesai'));
+     await tester.pumpAndSettle();
+ 
+     // Back on the catalogue, which is still showing pre-sale stock. The
+     // cashier has to be told, or they keep selling against numbers the app
+     // can no longer confirm.
+-    expect(find.byType(CatalogView), findsOneWidget);
++    expect(find.byType(HomeView), findsOneWidget);
++    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
++    expect(catalog.cartItemCount, 0);
+     // Both facts in one SnackBar. Showing only the failure would leave the
+     // cashier unsure whether the sale went through; showing only the outcome
+     // is the bug this test exists for.
+     expect(find.textContaining('Transaksi selesai.'), findsOneWidget);
+     expect(find.textContaining('Server sedang bermasalah'), findsOneWidget);
+   });
+ 
+   testWidgets('a non-409 failure on Batal keeps the payment screen',
+       (tester) async {
+     final api = _api((path) {
