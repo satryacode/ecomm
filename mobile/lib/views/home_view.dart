@@ -74,14 +74,24 @@ class _HomeViewState extends State<HomeView> {
       AppSection.riwayat => _historyColumns(_history!),
     };
 
-    return AppShell(
-      section: _section,
-      onSection: _openSection,
-      // Null only between logging out and the login screen replacing this one.
-      cashierName: auth.cashierName ?? '',
-      onLogout: auth.logout,
-      content: content,
-      panel: panel,
+    // Riwayat is not a route, so Back has nothing to pop there. Left alone it
+    // would leave the app, losing the order and the login, which are only in
+    // memory. It goes to Katalog instead; from Katalog it is not intercepted.
+    return PopScope(
+      canPop: _section == AppSection.katalog,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _openSection(AppSection.katalog);
+      },
+      child: AppShell(
+        section: _section,
+        onSection: _openSection,
+        // Null only between logging out and the login screen replacing this
+        // one.
+        cashierName: auth.cashierName ?? '',
+        onLogout: auth.logout,
+        content: content,
+        panel: panel,
+      ),
     );
   }
 

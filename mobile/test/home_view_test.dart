@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -719,6 +720,48 @@ void main() {
     expect(_card('Es Teh Manis'), findsOneWidget);
     expect(_inPanel(find.text('Rp3.000 × 2  =  Rp6.000')), findsOneWidget);
     expect(_catalog(tester).cartItemCount, 2);
+  });
+
+  // The order and the login are only in memory, so a Back that left the app
+  // from Riwayat would lose both.
+  testWidgets('Back on Riwayat shows Katalog with the order, and Back on '
+      'Katalog is left to the system', (tester) async {
+    var appExits = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') appExits++;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _open(
+      tester,
+      _api(
+        (request) => _ok(_isHistory(request) ? _historyJson() : _menuJson),
+      ),
+    );
+    await tester.tap(_card('Nasi Goreng'));
+    await tester.tap(_card('Nasi Goreng'));
+    await tester.pumpAndSettle();
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(appExits, 0);
+    expect(_section(tester), AppSection.katalog);
+    expect(find.byType(HistoryPane), findsNothing);
+    expect(_card('Nasi Goreng'), findsOneWidget);
+    expect(_inPanel(find.text('Rp10.000 × 2  =  Rp20.000')), findsOneWidget);
+    expect(_catalog(tester).cartItemCount, 2);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(appExits, 1);
   });
 
   testWidgets('every visit to Riwayat loads today again', (tester) async {
