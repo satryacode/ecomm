@@ -72,7 +72,7 @@ To reset everything to this seeded state: `"C:/xampp/php/php.exe" artisan migrat
 
 `migrate` runs only the migrations your database has not run yet, and keeps your data. Two of them bring an existing database up to date for the menu photos: one adds the `menu_items.image` column, and one fills it in by item name and renames `Yakult` to `Minuman Yogurt`. Neither touches `transactions` or `transaction_items`. Sales recorded before the rename show the new name too, because a sale stores the price of each line but reads the name from `menu_items`.
 
-Do not run `db:seed` again on a database that is already filled: the menu seeder would add all 22 items a second time.
+Do not run `db:seed` again on a database that is already filled. It stops with a duplicate-key error, because its first step creates the cashier `kasir`, who already exists. The menu seeder has no such guard: run on its own (`db:seed --class=MenuItemSeeder`), or reached by `db:seed` after the `kasir` account has been removed, it adds all 22 items a second time.
 
 **One exception, for very old databases.** Early in development some migrations were amended in place instead of being added as new ones. A database created before such a change silently lacks the unique index on `transaction_items (transaction_id, menu_item_id)`, and `migrate` cannot add it, because it has that migration recorded as already run. To check:
 
@@ -133,7 +133,7 @@ flutter analyze
 
 - **Import `material_ui`, not `flutter/material.dart`.** Flutter 3.50 moved its Material design library into a separate package, `package:material_ui/material_ui.dart`. It is a real dependency, listed in `mobile/pubspec.yaml`, and every file that draws UI imports it. Models, services and view models import no UI library at all, because of the layer rule in the folder map below: if a view model ever needs a `material_ui` import, a widget has leaked into layer 3. The old `package:flutter/material.dart` still compiles, but it is marked deprecated, so `flutter analyze` reports `deprecated_member_use`. Older tutorials, and AI assistants trained on them, will tell you to type the old import: change it to the new one.
 - **The dependency list is deliberately tiny:** `flutter`, `material_ui`, `provider`, `http`, and nothing else. State management is `provider` plus Flutter's built-in `ChangeNotifier` (a base class meaning "I changed, tell my listeners"; every view model here extends it); HTTP is the plain `http` package. There is no code generation, no `freezed`, no `dio`, no `get_it`. This is on purpose, so you can read every line of the app.
-- **The app is laid out for a tablet held sideways.** A window narrower than 1024 logical pixels shows a message asking you to widen it, not a squeezed screen. That is deliberate.
+- **The app is laid out for a tablet held sideways.** In a window narrower than 1024 logical pixels the working screen shows a message asking you to widen it, not a squeezed layout. That is deliberate. Only that screen does this: login has no such message, and the payment screen stacks its two halves.
 - **The login lives in memory only.** The token is kept in a variable inside `ApiService` for as long as the app is running. There is no `shared_preferences` and no saved login, so reloading the browser tab (or restarting the app) means logging in again. This is a deliberate scope decision for a teaching project, not a bug.
 
 ## The screens

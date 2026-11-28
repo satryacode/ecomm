@@ -203,11 +203,13 @@ detik warnanya berubah jadi warna peringatan.
   halaman pembayaran pada 00:00, tombol Selesai dinonaktifkan, dan muncul
   **Coba lagi** untuk mengulang pembatalan. Ubah pesanan dan Batal tetap
   bisa ditekan.
-- Jawaban **401** mengakhiri sesi. Jawaban **409** (transaksi sudah tidak
-  `menunggu bayar`) diperlakukan sama seperti pada Ubah pesanan: penjualan
-  ditutup, **keranjang dikosongkan**, dan pesan server ditampilkan. Ini
-  termasuk kasus pembatalan sebelumnya sudah sampai ke server tapi
-  jawabannya hilang di jalan.
+- Jawaban **401** mengakhiri sesi. Jawaban **409** atas pembatalan oleh jam
+  atau oleh Coba lagi (transaksi sudah tidak `menunggu bayar`) diperlakukan
+  sama seperti pada Ubah pesanan: penjualan ditutup, **keranjang
+  dikosongkan**, dan pesan server ditampilkan. Ini termasuk kasus pembatalan
+  sebelumnya sudah sampai ke server tapi jawabannya hilang di jalan. (409
+  atas **Selesai** lain: muncul dialog dan kasir tetap di halaman
+  pembayaran.)
 
 **Akibatnya:** sekarang ada **tiga** hal yang melahirkan baris `gagal` —
 Batal, Ubah pesanan, dan waktu habis. Itu harus diingat saat menelusuri
@@ -230,12 +232,21 @@ nilai ajarnya bagus: aturan bisnis ditegakkan di backend, validasi di
 Flutter cuma kenyamanan.
 
 **Keluar dari layar pembayaran:** **tidak ada tombol kembali dan tidak ada
-gestur kembali.** Jalan keluarnya hanya tiga tombol di atas — Selesai,
-Ubah pesanan, Batal — dan ketiganya memberi tahu server lebih dulu, supaya
-tidak ada baris `menunggu bayar` yang ditinggalkan tanpa sengaja. Selain
-tombol, hanya hitung mundur yang habis yang menutup halaman ini, dan ia pun
-membatalkan transaksi lebih dulu. Layar pesanan memang masih ada di bawah
-halaman ini, tapi gestur kembali tidak bisa mencapainya.
+gestur kembali.** Halaman ini hanya tertutup lewat salah satu jalan ini:
+
+- **Selesai**, **Ubah pesanan**, atau **Batal** yang berhasil di server.
+- Pembatalan oleh **hitung mundur** yang habis, atau oleh **Coba lagi**
+  sesudahnya, yang berhasil di server.
+- Jawaban **401** atas permintaan mana pun dari halaman ini: sesi berakhir
+  dan layar login tampil.
+- Jawaban **409** atas Ubah pesanan, Batal, pembatalan oleh jam, atau Coba
+  lagi: transaksi sudah tidak `menunggu bayar`, jadi penjualan ditutup.
+
+Setiap jalan bertanya ke server lebih dulu, supaya tidak ada baris
+`menunggu bayar` yang ditinggalkan tanpa sengaja. Pengecualiannya 401:
+server menolak permintaannya, jadi barisnya bisa tertinggal. Layar pesanan
+memang masih ada di bawah halaman ini, tapi gestur kembali tidak bisa
+mencapainya.
 
 > Catatan revisi: versi pertama spec ini menulis "Batal adalah
 > satu-satunya jalan keluar" di paragraf ini, sementara paragraf tentang
@@ -454,6 +465,10 @@ dibantah:
 
 ## 11. Selesai itu artinya apa
 
+> Catatan revisi (28 November 2026): halaman keranjang sudah dihapus
+> (§6.2). "Keranjang" pada butir 2 dan 4 berarti pesanan di panel pesanan;
+> pada butir 4, kasir kembali ke layar pesanan, bukan ke halaman keranjang.
+
 1. Mahasiswa yang baru clone repo bisa menjalankan keduanya dengan
    mengikuti README, tanpa menebak.
 2. Login, pilih menu, keranjang, QR, Selesai — stok di katalog berkurang
@@ -549,7 +564,9 @@ sini supaya gampang dibantah:
    `.superpowers/`. Belum ada remote, jadi README menulis "setup", bukan
    "clone" — kalau nanti mau dipush ke tempat yang bisa diakses
    mahasiswa, bilang saja.
-6. **Tanpa foto menu** (lihat §6.2).
+6. **Tanpa foto menu** (lihat §6.2). **Dicabut 28 November 2026:** kartu
+   menu sekarang berfoto, mengikuti
+   `2026-11-18-kantin-pos-skin-foto-design.md` §5.
 7. **Aturan stok gagal di server dan jalan keluar layar pembayaran**
    (lihat §6.4).
 8. **Kolom kategori sebagai enum**, bukan tabel terpisah — dua nilai yang
