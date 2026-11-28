@@ -4,11 +4,19 @@ import 'package:material_ui/material_ui.dart';
 
 const _placeholder = ValueKey('menu-image-placeholder');
 
-/// The photo area of a catalogue card at the 1280 reference width.
+/// The photo area of a catalogue card at the 1280 reference width. The Align
+/// loosens the constraints, so MenuImage only has this size if it fills the
+/// space itself.
 Widget _wrap(Widget child) {
   return MaterialApp(
     home: Scaffold(
-      body: Center(child: SizedBox(width: 175, height: 131, child: child)),
+      body: Center(
+        child: SizedBox(
+          width: 175,
+          height: 131,
+          child: Align(child: child),
+        ),
+      ),
     ),
   );
 }
@@ -32,6 +40,7 @@ void main() {
     expect(find.byKey(_placeholder), findsOneWidget);
     expect(find.byIcon(Icons.restaurant_menu), findsOneWidget);
     expect(find.byType(Image), findsNothing);
+    expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
     expect(tester.getSize(find.byKey(_placeholder)), const Size(175, 131));
   });
 
@@ -57,6 +66,13 @@ void main() {
     await tester.pumpWidget(_wrap(const MenuImage(
         url: 'http://h/images/menu/missing.jpg', soldOut: false)));
     expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
+
+    // Before the first frame a plain box holds the whole area.
+    final loadingBox = find.descendant(
+        of: find.byType(Image), matching: find.byType(ColoredBox));
+    expect(find.byKey(_placeholder), findsNothing);
+    expect(loadingBox, findsOneWidget);
+    expect(tester.getSize(loadingBox), const Size(175, 131));
 
     await tester.pumpAndSettle();
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'services/api_service.dart';
+import 'theme/app_theme.dart';
 import 'viewmodels/auth_view_model.dart';
 import 'viewmodels/catalog_view_model.dart';
 import 'views/catalog_view.dart';
@@ -35,7 +36,7 @@ class KantinApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Kasir Kantin',
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      theme: buildAppTheme(),
       debugShowCheckedModeBanner: false,
       home: Consumer<AuthViewModel>(
         builder: (context, auth, _) {

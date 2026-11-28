@@ -115,7 +115,8 @@ class _CatalogViewState extends State<CatalogView> {
       padding: const EdgeInsets.all(12),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 220,
-        childAspectRatio: 0.95,
+        // Tall enough for a 4:3 photo with the text under it.
+        childAspectRatio: 175 / 236,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
       ),
