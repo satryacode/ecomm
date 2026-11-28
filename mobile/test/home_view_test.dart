@@ -409,6 +409,78 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  // The sale is what the cart held when Bayar was pressed. Anything changed
+  // after that would be dropped when Selesai empties the cart.
+  for (final accepted in [true, false]) {
+    final outcome = accepted ? 'is accepted' : 'fails';
+    testWidgets('the order cannot change while Bayar is in flight, and can '
+        'again once it $outcome', (tester) async {
+      final response = Completer<http.Response>();
+      Object? posted;
+      await _open(
+        tester,
+        _api((request) {
+          if (request.method != 'POST') {
+            return _ok(
+              _menu([_item(1, 'Nasi Goreng'), _item(3, 'Mie Goreng')]),
+            );
+          }
+          if (request.url.path.endsWith('/cancel')) {
+            return _ok(_saleJson('failed'));
+          }
+          posted = (jsonDecode(request.body) as Map)['items'];
+          return response.future;
+        }),
+      );
+      // Held from here: the finder cannot reach it under the payment screen.
+      final catalog = _catalog(tester);
+      List<Object?> cart() => [for (final line in catalog.cart) line.toJson()];
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        // Not pumpAndSettle: the spinner on Bayar never settles.
+        await tester.pump();
+      }
+
+      await tap(_card('Nasi Goreng'));
+      await tap(_card('Nasi Goreng'));
+      await tap(_payButton);
+      expect(_catalog(tester).isSubmitting, isTrue);
+      final sent = [
+        {'menu_item_id': 1, 'quantity': 2},
+      ];
+      expect(posted, sent);
+
+      // One more of a line already there, a new line, then + and -.
+      for (final finder in [
+        _card('Nasi Goreng'),
+        _card('Mie Goreng'),
+        find.byTooltip('Tambah'),
+        find.byTooltip('Kurangi'),
+      ]) {
+        await tap(finder);
+        expect(cart(), sent, reason: '$finder');
+      }
+
+      response.complete(accepted ? _ok(_saleJson('pending'), 201) : _boom());
+      await tester.pumpAndSettle();
+      expect(cart(), sent);
+      if (accepted) {
+        await tester.tap(find.text('Ubah pesanan'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> expectQuantity(Finder finder, int quantity) async {
+        await tap(finder);
+        expect(_catalog(tester).cartItemCount, quantity, reason: '$finder');
+      }
+
+      await expectQuantity(_card('Nasi Goreng'), 3);
+      await expectQuantity(find.byTooltip('Tambah'), 4);
+      await expectQuantity(find.byTooltip('Kurangi'), 3);
+      await expectQuantity(_card('Mie Goreng'), 4);
+    });
+  }
+
   testWidgets('the SnackBar after a finished sale stays clear of the panel', (
     tester,
   ) async {
@@ -475,7 +547,7 @@ void main() {
   );
 
   // Review Focus 5.
-  testWidgets('shrinking the window and restoring it keeps tab and order', (
+  testWidgets('shrinking the window and back keeps category and order', (
     tester,
   ) async {
     var menuCalls = 0;

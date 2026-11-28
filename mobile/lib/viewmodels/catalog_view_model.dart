@@ -79,8 +79,12 @@ class CatalogViewModel extends ChangeNotifier {
     );
   }
 
+  // The three edits below do nothing while [checkout] is in flight. The sale
+  // already sent holds the cart as it was, and finishSale() empties the whole
+  // cart, so a later change would be dropped without ever being charged.
+
   void addToCart(MenuItem item) {
-    if (item.isSoldOut) return;
+    if (_isSubmitting || item.isSoldOut) return;
 
     for (final line in _cart) {
       if (line.menuItem.id == item.id) {
@@ -93,12 +97,13 @@ class CatalogViewModel extends ChangeNotifier {
   }
 
   void increase(CartLine line) {
-    if (line.quantity >= line.menuItem.stock) return;
+    if (_isSubmitting || line.quantity >= line.menuItem.stock) return;
     line.quantity++;
     notifyListeners();
   }
 
   void decrease(CartLine line) {
+    if (_isSubmitting) return;
     line.quantity--;
     if (line.quantity <= 0) _cart.remove(line);
     notifyListeners();
