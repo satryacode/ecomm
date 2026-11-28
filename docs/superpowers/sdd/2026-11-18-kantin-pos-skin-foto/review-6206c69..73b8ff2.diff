@@ -1,0 +1,478 @@
+73b8ff2 fix(mobile): final review fixes - readable amounts, guarded Keluar, elapsed-time countdown
+ README.md                                     |  2 +-
+ mobile/lib/viewmodels/payment_view_model.dart |  7 ++-
+ mobile/lib/views/home_view.dart               | 10 +++-
+ mobile/lib/views/payment_view.dart            | 14 +++--
+ mobile/lib/views/widgets/history_pane.dart    | 10 ++++
+ mobile/test/history_pane_test.dart            | 30 +++++++++++
+ mobile/test/home_view_test.dart               | 61 +++++++++++++++++++++
+ mobile/test/payment_view_model_test.dart      | 77 +++++++++++++++++++++++++++
+ 8 files changed, 204 insertions(+), 7 deletions(-)
+diff --git a/README.md b/README.md
+index d5526f8..4258949 100644
+--- a/README.md
++++ b/README.md
+@@ -433,21 +433,21 @@ Any other failure — a 500, a dead network — may well have left the sale `pen
+ The payment screen gives a sale 60 seconds, shown as `MM:SS` above a bar that empties. Below 15 seconds both turn to the warning colour. The clock lives in `PaymentViewModel` (`startCountdown()`, `countdownSeconds`), and is cancelled when the screen goes away.
+ 
+ **The cashier's first action stops it for good.** Pressing Selesai, Ubah pesanan or Batal stops the clock before the request is sent, and it never starts again on that screen, even if the request fails. Otherwise a Selesai pressed at the last second could be followed by the clock cancelling a sale that had just been paid.
+ 
+ **If nobody presses anything, the sale is cancelled** — never counted as paid. The app does what Ubah pesanan does: `POST /transactions/{id}/cancel`, back to the order screen with the cart **kept**, the stock re-read, and the message "Waktu pembayaran habis. Pesanan masih tersimpan." Pressing Bayar again creates a new transaction.
+ 
+ **If that cancel fails** (a 500, a dead network), the sale may still be `pending`, so the app does not claim it was cancelled. It stays on the payment screen at `00:00`, disables Selesai, and shows **Coba lagi** to send the cancel again. Ubah pesanan and Batal still work.
+ 
+ Two answers are treated as they are for Ubah pesanan. A **401** returns to the login screen. A **409** means the sale is no longer `pending`, so it is closed out: **the cart is emptied** and the server's sentence is shown. That also happens if an earlier cancel reached the server but its answer was lost on the way back: Coba lagi is then answered with 409, and the order has to be entered again.
+ 
+-The clock counts the ticks of a one-second timer, not the time of day, so if the device or browser holds the timer back, the 60 seconds last longer.
++The time left is worked out from the `tick` of a one-second timer, which counts the one-second periods that have passed, including any in which the timer could not fire. If the device or browser holds the timer back, the clock catches up the next time it fires instead of running longer. Nothing happens before then, so an overdue sale is cancelled at that firing. Time a device spends fully asleep may not be counted.
+ 
+ ## API reference
+ 
+ Base URL: `http://127.0.0.1:8000/api`. Send `Accept: application/json` and, for POST bodies, `Content-Type: application/json`. Money is an unsigned integer in rupiah. Every example below was captured with `curl` against a running `artisan serve` and the freshly seeded database (cashier `kasir` / `kasir123`; tokens are shortened here).
+ 
+ | Method | Path | Token | Purpose |
+ |---|---|---|---|
+ | POST | `/login` | no | Exchange username and password for a token |
+ | POST | `/logout` | yes | Revoke the current token |
+ | GET | `/menu-items` | yes | The catalogue with current stock |
+diff --git a/mobile/lib/viewmodels/payment_view_model.dart b/mobile/lib/viewmodels/payment_view_model.dart
+index 0ad467c..e7da687 100644
+--- a/mobile/lib/viewmodels/payment_view_model.dart
++++ b/mobile/lib/viewmodels/payment_view_model.dart
+@@ -1,11 +1,12 @@
+ import 'dart:async';
++import 'dart:math';
+ 
+ import 'package:flutter/foundation.dart';
+ 
+ import '../models/transaction.dart';
+ import '../services/api_exception.dart';
+ import '../services/api_service.dart';
+ 
+ /// State behind the payment screen: one pending sale, finished one of two ways.
+ class PaymentViewModel extends ChangeNotifier {
+   PaymentViewModel(this._api, this.transaction);
+@@ -36,22 +37,24 @@ class PaymentViewModel extends ChangeNotifier {
+ 
+   int get secondsLeft => _secondsLeft;
+   bool get isExpired => _secondsLeft == 0;
+   bool get isRunning => _timer != null;
+ 
+   /// Starts the clock, calling [onExpired] once if it reaches zero. Ignored
+   /// while the clock is running, and after it has been stopped.
+   void startCountdown({required VoidCallback onExpired}) {
+     if (isRunning || _countdownStopped) return;
+ 
+-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+-      _secondsLeft--;
++    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
++      // Not one second per call: a timer that was held back is called once for
++      // all the periods it missed, and tick counts every one of them.
++      _secondsLeft = max(0, countdownSeconds - timer.tick);
+       if (isExpired) stopCountdown();
+       notifyListeners();
+       if (isExpired) onExpired();
+     });
+   }
+ 
+   /// Stops the clock for good: it never restarts. Does not notify listeners,
+   /// because [dispose] calls it too.
+   void stopCountdown() {
+     _countdownStopped = true;
+diff --git a/mobile/lib/views/home_view.dart b/mobile/lib/views/home_view.dart
+index 07e09d7..9f52807 100644
+--- a/mobile/lib/views/home_view.dart
++++ b/mobile/lib/views/home_view.dart
+@@ -81,21 +81,21 @@ class _HomeViewState extends State<HomeView> {
+       canPop: _section == AppSection.katalog,
+       onPopInvokedWithResult: (didPop, _) {
+         if (!didPop) _openSection(AppSection.katalog);
+       },
+       child: AppShell(
+         section: _section,
+         onSection: _openSection,
+         // Null only between logging out and the login screen replacing this
+         // one.
+         cashierName: auth.cashierName ?? '',
+-        onLogout: auth.logout,
++        onLogout: _logout,
+         content: content,
+         panel: panel,
+       ),
+     );
+   }
+ 
+   /// The list and, beside it, the detail: both read the same [history].
+   (Widget, Widget) _historyColumns(HistoryViewModel history) {
+     return (
+       ChangeNotifierProvider.value(value: history, child: const HistoryPane()),
+@@ -118,20 +118,28 @@ class _HomeViewState extends State<HomeView> {
+     setState(() {
+       _section = section;
+       // Every visit starts afresh: on today, with what the server has now.
+       _history?.dispose();
+       _history = section == AppSection.riwayat
+           ? (HistoryViewModel(context.read<ApiService>())..load())
+           : null;
+     });
+   }
+ 
++  void _logout() {
++    // Logging out takes this screen away, and _pay would then open no payment
++    // screen for a sale on its way to the server: it would stay pending.
++    if (context.read<CatalogViewModel>().isSubmitting) return;
++
++    context.read<AuthViewModel>().logout();
++  }
++
+   /// A failed refresh with items on screen keeps the grid and says so in a
+   /// SnackBar. With an empty list, CatalogPane shows the message instead.
+   Future<void> _refresh() async {
+     final catalog = context.read<CatalogViewModel>();
+     await catalog.loadMenuItems();
+ 
+     final hasItems = catalog.foods.isNotEmpty || catalog.drinks.isNotEmpty;
+     if (mounted && catalog.errorMessage != null && hasItems) {
+       ScaffoldMessenger.of(context)
+           .showSnackBar(SnackBar(content: Text(catalog.errorMessage!)));
+diff --git a/mobile/lib/views/payment_view.dart b/mobile/lib/views/payment_view.dart
+index 004b655..8bab926 100644
+--- a/mobile/lib/views/payment_view.dart
++++ b/mobile/lib/views/payment_view.dart
+@@ -6,21 +6,28 @@ import 'package:provider/provider.dart';
+ import '../format.dart';
+ import '../models/transaction.dart';
+ import '../models/transaction_item.dart';
+ import '../services/api_service.dart';
+ import '../theme/app_theme.dart';
+ import '../viewmodels/auth_view_model.dart';
+ import '../viewmodels/catalog_view_model.dart';
+ import '../viewmodels/payment_view_model.dart';
+ import 'widgets/app_shell.dart';
+ 
+-/// Shows the QR for one pending sale. Selesai and Batal are the only ways out.
++/// Shows the QR for one pending sale. There is no back button or back gesture.
++/// The screen closes only when:
++///
++/// * Selesai, Ubah pesanan or Batal succeeds;
++/// * the cancel sent when the time runs out, or by Coba lagi, succeeds;
++/// * any request is answered 401, which ends the session;
++/// * a cancel (Ubah pesanan, Batal, the expiry or Coba lagi) is answered 409,
++///   because the sale is no longer pending.
+ class PaymentView extends StatefulWidget {
+   const PaymentView({super.key, required this.transaction});
+ 
+   final Transaction transaction;
+ 
+   @override
+   State<PaymentView> createState() => _PaymentViewState();
+ }
+ 
+ /// What started the request in flight, so only that button shows a spinner.
+@@ -257,22 +264,23 @@ class _PaymentViewState extends State<PaymentView> {
+     final message = payment.errorMessage;
+     if (message == null) return;
+ 
+     // A dead token cannot be retried, and this screen has no back button, so
+     // end the session instead of leaving the cashier with nothing that works.
+     if (payment.errorStatusCode == 401) {
+       _endSession(auth, navigator, messenger, message);
+       return;
+     }
+ 
+-    // Anything else leaves the sale pending, so stay on this screen: Batal is
+-    // the only other way out, and it must remain available.
++    // Anything else keeps the cashier here. Ubah pesanan and Batal must remain
++    // available: they are the ways on from a sale that is still pending, and if
++    // it turns out not to be, the 409 they get closes it.
+     // Both of the server's 409s mean the stock on screen may be stale.
+     if (payment.errorStatusCode == 409) catalog.loadMenuItems();
+     await showDialog<void>(
+       context: context,
+       builder: (dialogContext) => AlertDialog(
+         title: const Text('Transaksi belum selesai'),
+         content: Text(message),
+         actions: [
+           TextButton(
+             onPressed: () => Navigator.of(dialogContext).pop(),
+diff --git a/mobile/lib/views/widgets/history_pane.dart b/mobile/lib/views/widgets/history_pane.dart
+index 0f35c5c..e2e46bd 100644
+--- a/mobile/lib/views/widgets/history_pane.dart
++++ b/mobile/lib/views/widgets/history_pane.dart
+@@ -142,20 +142,30 @@ class HistoryPane extends StatelessWidget {
+       type: MaterialType.transparency,
+       clipBehavior: Clip.hardEdge,
+       // Rendered in the order the server sent: newest first.
+       child: ListView.builder(
+         itemCount: summary.transactions.length,
+         itemBuilder: (context, index) {
+           final tx = summary.transactions[index];
+           return ListTile(
+             title: Text(formatTransactionTitle(tx)),
+             trailing: Text(formatRupiah(tx.total)),
++            // The money the cashier adds up at closing time, so not the small
++            // grey text a ListTile gives its trailing side. The tile sets the
++            // colour of this style itself: textColor, or selectedColor.
++            leadingAndTrailingTextStyle: Theme.of(context).textTheme.titleMedium
++                ?.copyWith(
++                  fontWeight: FontWeight.w600,
++                  // Equal-width digits, so the amounts line up.
++                  fontFeatures: const [FontFeature.tabularFigures()],
++                ),
++            textColor: AppColors.text,
+             selected: history.selected?.id == tx.id,
+             // Both are set here because a selected row is otherwise written in
+             // the theme's primary colour, the pale accent, which cannot be
+             // read on white.
+             selectedColor: AppColors.onAccent,
+             selectedTileColor: AppColors.accent,
+             onTap: () => history.select(tx),
+           );
+         },
+       ),
+diff --git a/mobile/test/history_pane_test.dart b/mobile/test/history_pane_test.dart
+index ee135e2..eaa1cf3 100644
+--- a/mobile/test/history_pane_test.dart
++++ b/mobile/test/history_pane_test.dart
+@@ -364,20 +364,50 @@ void main() {
+       for (final text in [_secondTitle, 'Rp24.000']) {
+         final inRow = find.descendant(
+           of: _row(_secondTitle),
+           matching: find.text(text),
+         );
+         expect(_textColor(tester, inRow), AppColors.onAccent, reason: text);
+       }
+     },
+   );
+ 
++  // The money the cashier reconciles. A ListTile writes its trailing text
++  // small and grey unless told otherwise.
++  testWidgets('the amount of a sale is large and dark, on a normal row and on '
++      'a selected one', (tester) async {
++    await _open(tester, (_) => _ok(_day));
++    await tester.pumpAndSettle();
++
++    await tester.tap(_row(_secondTitle));
++    await tester.pumpAndSettle();
++
++    for (final (title, colour) in [
++      (_firstTitle, AppColors.text),
++      (_secondTitle, AppColors.onAccent),
++    ]) {
++      final amount = find.descendant(
++        of: _row(title),
++        matching: find.text('Rp24.000'),
++      );
++      final style = tester.renderObject<RenderParagraph>(amount).text.style!;
++      expect(style.fontSize, greaterThanOrEqualTo(16), reason: title);
++      expect(style.fontWeight, FontWeight.w600, reason: title);
++      expect(
++        style.fontFeatures,
++        contains(const FontFeature.tabularFigures()),
++        reason: title,
++      );
++      expect(style.color, colour, reason: title);
++    }
++  });
++
+   // A ListTile's fill is painted on the Material around the list, which does
+   // not clip it unless that Material does.
+   testWidgets('the fill of the selected sale stays inside the list', (
+     tester,
+   ) async {
+     final sales = [
+       for (var i = 10; i < 40; i++) _sale(i, '10:00', [_line('Menu', 1, 1000)]),
+     ];
+     await _open(tester, (_) => _ok(_dayJson(sales)));
+     await tester.pumpAndSettle();
+diff --git a/mobile/test/home_view_test.dart b/mobile/test/home_view_test.dart
+index 7a1493f..ec297e2 100644
+--- a/mobile/test/home_view_test.dart
++++ b/mobile/test/home_view_test.dart
+@@ -1039,11 +1039,72 @@ void main() {
+     await auth.login('kasir', 'kasir123');
+     await _open(tester, api, auth: auth);
+     expect(find.text('Siti Aminah'), findsOneWidget);
+ 
+     await tester.tap(find.text('Keluar'));
+     await tester.pumpAndSettle();
+ 
+     expect(auth.isLoggedIn, isFalse);
+     expect(api.token, isNull);
+   });
++
++  // Logging out takes this screen away, and with it the only code that opens
++  // the payment screen for the sale on its way: a pending sale nobody could
++  // finish.
++  for (final accepted in [true, false]) {
++    final outcome = accepted ? 'is accepted' : 'fails';
++    testWidgets('Keluar does nothing while Bayar is in flight, and logs out '
++        'once it $outcome', (tester) async {
++      final response = Completer<http.Response>();
++      var logouts = 0;
++      final api = _api((request) {
++        if (request.url.path.endsWith('/login')) {
++          return _ok(
++            jsonEncode({
++              'token': '1|testtoken',
++              'user': {'id': 1, 'name': 'Siti Aminah', 'username': 'kasir'},
++            }),
++          );
++        }
++        if (request.url.path.endsWith('/logout')) {
++          logouts++;
++          return http.Response('', 204);
++        }
++        if (request.method != 'POST') return _ok(_menuJson);
++        if (request.url.path.endsWith('/cancel')) {
++          return _ok(_saleJson('failed'));
++        }
++        return response.future;
++      });
++      final auth = AuthViewModel(api);
++      await auth.login('kasir', 'kasir123');
++      await _open(tester, api, auth: auth);
++      await tester.tap(_card('Nasi Goreng'));
++      await tester.pump();
++      await tester.tap(_payButton);
++      await tester.pump();
++
++      await tester.tap(find.text('Keluar'));
++      // Not pumpAndSettle: the spinner on Bayar never settles.
++      await tester.pump();
++
++      expect(auth.isLoggedIn, isTrue);
++      expect(api.token, isNotNull);
++      expect(logouts, 0);
++
++      response.complete(accepted ? _ok(_saleJson('pending'), 201) : _boom());
++      await tester.pumpAndSettle();
++      if (accepted) {
++        expect(find.byType(PaymentView), findsOneWidget);
++        await tester.tap(find.text('Ubah pesanan'));
++        await tester.pumpAndSettle();
++      }
++
++      await tester.tap(find.text('Keluar'));
++      await tester.pumpAndSettle();
++
++      expect(auth.isLoggedIn, isFalse);
++      expect(api.token, isNull);
++      expect(logouts, 1);
++    });
++  }
+ }
+diff --git a/mobile/test/payment_view_model_test.dart b/mobile/test/payment_view_model_test.dart
+index 3207279..6543f98 100644
+--- a/mobile/test/payment_view_model_test.dart
++++ b/mobile/test/payment_view_model_test.dart
+@@ -40,20 +40,63 @@ const _pending = Transaction(
+ PaymentViewModel _viewModel(
+     Future<http.Response> Function(http.Request) handler) {
+   return PaymentViewModel(ApiService(client: MockClient(handler)), _pending);
+ }
+ 
+ /// For the countdown tests where nothing may reach the server.
+ Future<http.Response> _neverCalled(http.Request request) async {
+   fail('unexpected request: ${request.url}');
+ }
+ 
++/// A periodic timer fired by hand. The fake clock of testWidgets delivers every
++/// tick one by one; a real timer that was held back fires once, with [tick]
++/// moved on by every period that passed.
++class _HeldBackTimer implements Timer {
++  _HeldBackTimer(this._callback);
++
++  final void Function(Timer) _callback;
++  int _tick = 0;
++  bool _isActive = true;
++
++  /// Fires once, [seconds] periods after the last time.
++  void fireAfter(int seconds) {
++    if (!_isActive) return;
++    _tick += seconds;
++    _callback(this);
++  }
++
++  @override
++  int get tick => _tick;
++
++  @override
++  bool get isActive => _isActive;
++
++  @override
++  void cancel() => _isActive = false;
++}
++
++/// Starts the countdown of [payment] on a timer the test fires itself.
++_HeldBackTimer _startHeldBack(
++  PaymentViewModel payment, {
++  required void Function() onExpired,
++}) {
++  late _HeldBackTimer timer;
++  runZoned(
++    () => payment.startCountdown(onExpired: onExpired),
++    zoneSpecification: ZoneSpecification(
++      createPeriodicTimer: (self, parent, zone, period, callback) =>
++          timer = _HeldBackTimer(callback),
++    ),
++  );
++  return timer;
++}
++
+ void main() {
+   test('complete turns the sale into a paid transaction', () async {
+     final payment = _viewModel((request) async {
+       expect(request.url.path, endsWith('/transactions/8/complete'));
+       return http.Response(_paidBody, 200, headers: _jsonHeaders);
+     });
+ 
+     final result = await payment.complete();
+ 
+     expect(result, isTrue);
+@@ -374,11 +417,45 @@ void main() {
+ 
+     await tester.pump(const Duration(seconds: 1));
+     expect(payment.secondsLeft, 59);
+ 
+     await tester.pump(const Duration(seconds: 59));
+     expect(first, 1);
+     expect(second, 0);
+ 
+     payment.dispose();
+   });
++
++  test('a timer that was held back counts every second it missed', () {
++    final payment = _viewModel(_neverCalled);
++    final timer = _startHeldBack(payment, onExpired: () {});
++
++    timer.fireAfter(1);
++    expect(payment.secondsLeft, 59);
++
++    timer.fireAfter(45);
++    expect(payment.secondsLeft, 14);
++    expect(payment.isExpired, isFalse);
++
++    payment.dispose();
++  });
++
++  test('a stall past the deadline expires the QR at the next firing, once', () {
++    final payment = _viewModel(_neverCalled);
++    var expiries = 0;
++    final timer = _startHeldBack(payment, onExpired: () => expiries++);
++    timer.fireAfter(10);
++
++    timer.fireAfter(75);
++
++    expect(payment.secondsLeft, 0);
++    expect(payment.isExpired, isTrue);
++    expect(payment.isRunning, isFalse);
++    expect(timer.isActive, isFalse);
++    expect(expiries, 1);
++
++    timer.fireAfter(1);
++    expect(expiries, 1);
++
++    payment.dispose();
++  });
+ }

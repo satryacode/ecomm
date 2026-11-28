@@ -71,3 +71,23 @@ Ruling: keep 409 -> _endSale on expiry retry — brief and spec §6.3 ("same as 
 Ruling: AppColors.accentText #4F6B0A accepted — brief asks for a darker readable accent, §7.3 allows tidying — if wrong, one constant
 Task 11: minor (deferred): failure SnackBar covers ~21px of Ubah pesanan/Batal at 1024x640; leaving-screen widget test does not exercise dispose
 Ruling: Task 12 split — implementer does Steps 1-3 and 5; controller does Step 4 (backup, migrate ecomm, real browser run) — keeps the one real-database command in the controller's hands
+Task 12 Step 4: backup .scratch/ecomm-before-photos.sql, then artisan migrate on ecomm (2 migrations) — transactions/transaction_items checksums identical before/after; 21/22 items have image; Yakult renamed
+Task 12: implementer found real photos lack CORS under artisan serve (confirmed by controller with curl); CorsTest only requested a missing file
+Ruling: fix with backend/server.php serving public/images with the CORS header — keeps spec §5.4 location and URL — if wrong, one file to delete; other web servers need their own header. Fix dispatched.
+Task 12: review of 55745e9: Needs fixes (Important: README.md:75 wrong about re-running db:seed — it stops on duplicate kasir). Fix round 1 queued behind CORS fix.
+Task 12: minor (include in fix round, one-line doc edits): parent spec :233-236 exits list and :206 409 scoping; :552/:463 stale text; README:134 narrow message scope; seeder trademark comment (CORS fix covers)
+Task 12: minor (deferred, owner): new spec §6.3/§6.5/§3.7 differ from code (409 exception; in-flight window unreachable); sweep comment about failed photo not asserted
+CORS fix: complete (commits 55745e9..dbd2346, review APPROVED)
+CORS fix: minor (deferred): header only for lowercase forward-slash /images/ paths; no cache headers
+Task 12: fix round 1/5 (5 addressed, 0 open; commits dbd2346..6206c69)
+Task 12 Step 4: debug web server died out of memory; verifying with a release web build of a temp copy (.scratch/webrun, baseUrl port 8123) served by php -S on 5173, API on 8123 (port 8000 held by a server not started by this session)
+Minor (deferred): payment_view.dart:16 and :268 doc comments stale about exits; parent spec :31 still says keranjang
+Task 12 Step 4: done (Chrome pane, 1280x800, release build of temp copy). Seen: photos load, 4 columns, Susu Kotak placeholder, Minuman Yogurt, order panel updates, QRIS counts down, warning colour under 15 s, expiry returns with order kept + message not covering Bayar, expired sale #11 stored as failed, Riwayat detail panel, browser Back from Riwayat -> Katalog with order intact, no console errors. Not verifiable here: old Yakult sales in Riwayat (this local db has none paid). Selesai not pressed.
+Task 12: complete (commits 958b285..6206c69, review clean)
+Observation for final review: Riwayat list row amounts render very small and grey at 1280x800
+Final review (ca7f885..6206c69, opus): ready with fixes. 0 Critical; Important: Riwayat amounts unreadable (history_pane.dart:151). Minor: stale exit comments (payment_view.dart:16,:267); Keluar live during Bayar; clock counts callbacks not elapsed time; root task.md stale. All rulings upheld; other deferred minors triaged "can wait".
+Ruling: final fix wave covers the Riwayat amounts, stale comments, Keluar guard and timer.tick clock; root task.md is NOT deleted — it is the owner's handoff file and deleting it is their call — if wrong, one file removal before merge
+Final fix wave: complete (commits 6206c69..73b8ff2, scoped re-review: all addressed)
+Final verification at 73b8ff2: flutter analyze clean, flutter test 225 pass, backend artisan test 84 pass (504 assertions); Riwayat amounts re-checked in browser at 1280x800
+Minor (deferred): home_view.dart:166-169 comment "Nothing else leaves a pending sale" stale; Keluar/section buttons look enabled while ignored during Bayar
+Status: all 12 tasks complete. Branch not pushed, not merged. task.md kept.
