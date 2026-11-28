@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../format.dart';
 import '../models/daily_summary.dart';
+import '../models/transaction.dart';
 import '../services/api_exception.dart';
 import '../services/api_service.dart';
 
@@ -13,17 +14,17 @@ class HistoryViewModel extends ChangeNotifier {
 
   DateTime _selectedDate;
 
-  // HistoryView creates this view model in ChangeNotifierProvider(create:),
-  // so provider disposes it when the screen pops - while load() may still be
-  // waiting on the server. notifyListeners() on a disposed ChangeNotifier
-  // throws in debug, so every notify here is guarded. The view models in
-  // main.dart need no such flag: they sit above MaterialApp and are never
-  // disposed while the app runs.
+  // HomeView disposes this view model when the cashier leaves Riwayat, while
+  // load() may still be waiting on the server. notifyListeners() on a disposed
+  // ChangeNotifier throws in debug, so the notifies in load() are guarded. The
+  // view models in main.dart need no such flag: they sit above MaterialApp and
+  // are never disposed while the app runs.
   bool _disposed = false;
 
   bool _isLoading = false;
   String? _errorMessage;
   DailySummary? _summary;
+  Transaction? _selected;
 
   /// Always a date with no time, so adding or subtracting days cannot drift.
   DateTime get selectedDate => _selectedDate;
@@ -34,6 +35,17 @@ class HistoryViewModel extends ChangeNotifier {
 
   /// The last day that loaded. A failed load leaves it untouched.
   DailySummary? get summary => _summary;
+
+  /// The sale whose rows are on show, or null.
+  Transaction? get selected => _selected;
+
+  /// Ignored while a day is loading: the list still on screen then belongs to
+  /// the day being left, not to the date above it.
+  void select(Transaction t) {
+    if (_isLoading) return;
+    _selected = t;
+    notifyListeners();
+  }
 
   @override
   void dispose() {
@@ -79,6 +91,8 @@ class HistoryViewModel extends ChangeNotifier {
       _selectedDate.month,
       _selectedDate.day + days,
     );
+    // A sale belongs to its day. load() tells the listeners.
+    _selected = null;
     return load();
   }
 

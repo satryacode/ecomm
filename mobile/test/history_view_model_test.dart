@@ -165,10 +165,10 @@ void main() {
     final held = Completer<http.Response>();
     final history = _viewModel((request) => held.future);
 
-    // HistoryView creates this view model in ChangeNotifierProvider(create:),
-    // which disposes it when the screen pops. The cashier opening Riwayat on
-    // a dead server and pressing back before the 10s timeout is exactly this
-    // sequence: the request is still in flight when dispose() runs.
+    // HomeView creates this view model when Riwayat is opened and disposes it
+    // when the cashier leaves. Opening Riwayat on a dead server and going back
+    // to Katalog before the 10s timeout is exactly this sequence: the request
+    // is still in flight when dispose() runs.
     final pending = history.load(); // deliberately not awaited
     history.dispose();
     held.complete(http.Response(_day, 200, headers: _jsonHeaders));
@@ -176,5 +176,62 @@ void main() {
     // notifyListeners() on a disposed ChangeNotifier throws a FlutterError in
     // debug, which is how every student runs this project.
     await expectLater(pending, completes);
+  });
+
+  test('select keeps the sale and tells the listeners', () async {
+    final history = _viewModel((request) async {
+      return http.Response(_day, 200, headers: _jsonHeaders);
+    });
+    await history.load();
+    expect(history.selected, isNull);
+    var notified = 0;
+    history.addListener(() => notified++);
+
+    history.select(history.summary!.transactions.last);
+
+    expect(history.selected!.id, 36);
+    expect(notified, 1);
+  });
+
+  for (final forward in [false, true]) {
+    final move = forward ? 'nextDay' : 'previousDay';
+    test('$move clears the selected sale at once', () async {
+      final held = Completer<http.Response>();
+      var calls = 0;
+      final history = _viewModel((request) {
+        if (++calls > 1) return held.future;
+        return Future.value(http.Response(_day, 200, headers: _jsonHeaders));
+      });
+      await history.load();
+      history.select(history.summary!.transactions.first);
+
+      // Not awaited: it must be gone before the server has answered.
+      final pending = forward ? history.nextDay() : history.previousDay();
+
+      expect(history.selected, isNull);
+      held.complete(http.Response(_emptyDay, 200, headers: _jsonHeaders));
+      await pending;
+      expect(history.selected, isNull);
+    });
+  }
+
+  test('a sale from the day being left cannot be selected while the next loads',
+      () async {
+    final held = Completer<http.Response>();
+    var calls = 0;
+    final history = _viewModel((request) {
+      if (++calls > 1) return held.future;
+      return Future.value(http.Response(_day, 200, headers: _jsonHeaders));
+    });
+    await history.load();
+
+    // The old day's list stays on screen until the new one arrives.
+    final pending = history.previousDay();
+    history.select(history.summary!.transactions.first);
+
+    expect(history.selected, isNull);
+    held.complete(http.Response(_emptyDay, 200, headers: _jsonHeaders));
+    await pending;
+    expect(history.selected, isNull);
   });
 }

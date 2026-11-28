@@ -4,17 +4,19 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:kantin_pos/format.dart';
 import 'package:kantin_pos/services/api_service.dart';
 import 'package:kantin_pos/theme/app_theme.dart';
 import 'package:kantin_pos/viewmodels/auth_view_model.dart';
 import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
-import 'package:kantin_pos/views/history_view.dart';
 import 'package:kantin_pos/views/home_view.dart';
 import 'package:kantin_pos/views/payment_view.dart';
 import 'package:kantin_pos/views/widgets/app_shell.dart';
+import 'package:kantin_pos/views/widgets/history_pane.dart';
 import 'package:kantin_pos/views/widgets/menu_card.dart';
 import 'package:kantin_pos/views/widgets/menu_image.dart';
 import 'package:kantin_pos/views/widgets/order_panel.dart';
+import 'package:kantin_pos/views/widgets/transaction_detail_panel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -141,6 +143,79 @@ void _expectSnackBarClearOfPanel(
   expect(snackBar.overlaps(tester.getRect(amount)), isFalse);
   expect(snackBar.overlaps(tester.getRect(_payButton)), isFalse);
 }
+
+/// A day of [count] sales, #1001 upwards, each of one item named after it.
+String _historyJson([int count = 2]) {
+  return jsonEncode({
+    'data': {
+      'date': '2026-11-14',
+      'total_income': count * 7000,
+      'transaction_count': count,
+      'transactions': [
+        for (var i = 1; i <= count; i++)
+          {
+            'id': 1000 + i,
+            'status': 'paid',
+            'total': 7000,
+            'paid_at': '2026-11-14T10:30:00+07:00',
+            'items': [
+              {
+                'menu_item_id': i,
+                'name': 'Terjual $i',
+                'quantity': 1,
+                'price': 7000,
+                'subtotal': 7000,
+              },
+            ],
+          },
+      ],
+    },
+  });
+}
+
+bool _isHistory(http.Request request) {
+  return request.method == 'GET' && request.url.path.endsWith('/transactions');
+}
+
+Finder _sidebar(String label) {
+  return find.descendant(
+    of: find.byKey(const ValueKey('shell-sidebar')),
+    matching: find.text(label),
+  );
+}
+
+Finder _saleRow(int number) {
+  return find.ancestor(
+    of: find.textContaining('#${1000 + number}'),
+    matching: find.byType(ListTile),
+  );
+}
+
+Finder _inDetail(Finder finder) {
+  return find.descendant(
+    of: find.byType(TransactionDetailPanel),
+    matching: finder,
+  );
+}
+
+final Finder _noSelection = _inDetail(
+  find.text('Pilih transaksi untuk melihat rinciannya.'),
+);
+
+AppSection _section(WidgetTester tester) {
+  return tester.widget<AppShell>(find.byType(AppShell)).section;
+}
+
+/// Today as the history screen writes it, [days] away.
+String _dayLabel([int days = 0]) {
+  final now = DateTime.now();
+  return formatDateIndonesian(DateTime(now.year, now.month, now.day + days));
+}
+
+final _loginJson = jsonEncode({
+  'token': '1|testtoken',
+  'user': {'id': 1, 'name': 'Siti Aminah', 'username': 'kasir'},
+});
 
 void main() {
   testWidgets('opening the catalogue does not throw during the first build', (
@@ -600,31 +675,307 @@ void main() {
     _expectSnackBarClearOfPanel(tester, total: 'Rp0');
   });
 
-  testWidgets('Riwayat opens the history and Back returns to the catalogue', (
-    tester,
-  ) async {
+  testWidgets('Riwayat shows today inside the shell, and Katalog brings the '
+      'order back', (tester) async {
     await _open(
       tester,
       _api(
-        (request) => request.url.path.endsWith('/transactions')
-            ? _boom()
-            : _ok(_menuJson),
+        (request) => _ok(_isHistory(request) ? _historyJson() : _menuJson),
       ),
     );
-
-    await tester.tap(find.text('Riwayat'));
+    await tester.tap(find.text('Minuman'));
     await tester.pumpAndSettle();
-    expect(find.byType(HistoryView), findsOneWidget);
-
-    await tester.pageBack();
+    await tester.tap(_card('Es Teh Manis'));
+    await tester.tap(_card('Es Teh Manis'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(HistoryView), findsNothing);
-    expect(_card('Nasi Goreng'), findsOneWidget);
-    expect(
-      tester.widget<AppShell>(find.byType(AppShell)).section,
-      AppSection.katalog,
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+
+    expect(_section(tester), AppSection.riwayat);
+    expect(find.text(_dayLabel()), findsOneWidget);
+    expect(_noSelection, findsOneWidget);
+    expect(find.byType(HistoryPane), findsOneWidget);
+    expect(find.byType(MenuCard), findsNothing);
+    expect(find.byType(OrderPanel), findsNothing);
+    // A change of content, not a screen on top.
+    final navigator = Navigator.of(tester.element(find.byType(HomeView)));
+    expect(navigator.canPop(), isFalse);
+    expect(tester.getSize(find.byType(TransactionDetailPanel)).width, 320);
+
+    await tester.tap(_saleRow(2));
+    await tester.pumpAndSettle();
+    expect(_inDetail(find.text('Terjual 2')), findsOneWidget);
+    expect(_saleRow(1).hitTestable(), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(_sidebar('Katalog'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(_section(tester), AppSection.katalog);
+    expect(find.byType(HistoryPane), findsNothing);
+    expect(find.byType(TransactionDetailPanel), findsNothing);
+    expect(_card('Es Teh Manis'), findsOneWidget);
+    expect(_inPanel(find.text('Rp3.000 × 2  =  Rp6.000')), findsOneWidget);
+    expect(_catalog(tester).cartItemCount, 2);
+  });
+
+  testWidgets('every visit to Riwayat loads today again', (tester) async {
+    final asked = <String>[];
+    var menuCalls = 0;
+    await _open(
+      tester,
+      _api((request) {
+        if (!_isHistory(request)) {
+          menuCalls++;
+          return _ok(_menuJson);
+        }
+        asked.add(request.url.queryParameters['date']!);
+        return _ok(_historyJson(asked.length));
+      }),
     );
+    // Not before it is asked for.
+    expect(asked, isEmpty);
+
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+    expect(asked, [formatDateParam(DateTime.now())]);
+
+    // Pressing it again is not another visit.
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+    expect(asked, hasLength(1));
+
+    await tester.tap(find.byTooltip('Hari sebelumnya'));
+    await tester.pumpAndSettle();
+    await tester.tap(_saleRow(1));
+    await tester.pumpAndSettle();
+    expect(find.text(_dayLabel(-1)), findsOneWidget);
+
+    await tester.tap(_sidebar('Katalog'));
+    await tester.pumpAndSettle();
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+
+    expect(asked, hasLength(3));
+    expect(asked.last, asked.first);
+    expect(find.text(_dayLabel()), findsOneWidget);
+    expect(find.text('3 transaksi'), findsOneWidget);
+    expect(_noSelection, findsOneWidget);
+    // Going back and forth does not reload the menu.
+    expect(menuCalls, 1);
+  });
+
+  // Review Focus 5, on the history side.
+  testWidgets('shrinking the window and back keeps the date and the selected '
+      'sale', (tester) async {
+    var historyCalls = 0;
+    await _open(
+      tester,
+      _api((request) {
+        if (!_isHistory(request)) return _ok(_menuJson);
+        historyCalls++;
+        return _ok(_historyJson());
+      }),
+    );
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Hari sebelumnya'));
+    await tester.pumpAndSettle();
+    await tester.tap(_saleRow(2));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(1000, 800);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Layar terlalu sempit'), findsOneWidget);
+    expect(find.byType(HistoryPane), findsNothing);
+    expect(find.byType(TransactionDetailPanel), findsNothing);
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(_section(tester), AppSection.riwayat);
+    expect(find.text(_dayLabel(-1)), findsOneWidget);
+    expect(_inDetail(find.text('Terjual 2')), findsOneWidget);
+    expect(tester.widget<ListTile>(_saleRow(2)).selected, isTrue);
+    expect(historyCalls, 2);
+  });
+
+  // The history reports a dead token like any other failure, as it did when it
+  // was a screen of its own.
+  testWidgets('a 401 on Riwayat shows the message and Coba lagi', (
+    tester,
+  ) async {
+    final api = _api((request) {
+      if (request.url.path.endsWith('/login')) return _ok(_loginJson);
+      if (_isHistory(request)) {
+        return _ok('{"message":"Unauthenticated."}', 401);
+      }
+      return _ok(_menuJson);
+    });
+    final auth = AuthViewModel(api);
+    await auth.login('kasir', 'kasir123');
+    await _open(tester, api, auth: auth);
+
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Sesi Anda sudah berakhir'), findsOneWidget);
+    expect(find.text('Coba lagi'), findsOneWidget);
+    expect(auth.isLoggedIn, isTrue);
+  });
+
+  testWidgets('leaving Riwayat while it is still loading raises nothing', (
+    tester,
+  ) async {
+    final response = Completer<http.Response>();
+    await _open(
+      tester,
+      _api((request) {
+        if (_isHistory(request)) return response.future;
+        return _ok(_menuJson);
+      }),
+    );
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pump();
+
+    await tester.tap(_sidebar('Katalog'));
+    await tester.pumpAndSettle();
+    response.complete(_ok(_historyJson()));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(_card('Nasi Goreng'), findsOneWidget);
+  });
+
+  testWidgets('the screen going away while Riwayat is loading raises nothing', (
+    tester,
+  ) async {
+    final response = Completer<http.Response>();
+    await _open(
+      tester,
+      _api((request) {
+        if (_isHistory(request)) return response.future;
+        return _ok(_menuJson);
+      }),
+    );
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pump();
+
+    // What main.dart does to HomeView on logout.
+    await tester.pumpWidget(const SizedBox());
+    response.complete(_ok(_historyJson()));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+  });
+
+  // The payment screen is pushed when the sale is accepted. Over Riwayat, Ubah
+  // pesanan would bring the cashier back there instead of to the order.
+  for (final accepted in [true, false]) {
+    final outcome = accepted ? 'is accepted' : 'fails';
+    testWidgets('Riwayat does nothing while Bayar is in flight, and opens once '
+        'it $outcome', (tester) async {
+      final response = Completer<http.Response>();
+      var historyCalls = 0;
+      await _open(
+        tester,
+        _api((request) {
+          if (_isHistory(request)) {
+            historyCalls++;
+            return _ok(_historyJson());
+          }
+          if (request.method != 'POST') return _ok(_menuJson);
+          if (request.url.path.endsWith('/cancel')) {
+            return _ok(_saleJson('failed'));
+          }
+          return response.future;
+        }),
+      );
+      await tester.tap(_card('Nasi Goreng'));
+      await tester.pump();
+      await tester.tap(_payButton);
+      await tester.pump();
+
+      await tester.tap(_sidebar('Riwayat'));
+      // Not pumpAndSettle: the spinner on Bayar never settles.
+      await tester.pump();
+
+      expect(_section(tester), AppSection.katalog);
+      expect(find.byType(HistoryPane), findsNothing);
+      expect(historyCalls, 0);
+
+      response.complete(accepted ? _ok(_saleJson('pending'), 201) : _boom());
+      await tester.pumpAndSettle();
+      if (accepted) {
+        await tester.tap(find.text('Ubah pesanan'));
+        await tester.pumpAndSettle();
+        // Back on the order, where the cashier pressed Bayar.
+        expect(find.byType(OrderPanel), findsOneWidget);
+        expect(find.byType(HistoryPane), findsNothing);
+      }
+
+      await tester.tap(_sidebar('Riwayat'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HistoryPane), findsOneWidget);
+      expect(historyCalls, 1);
+    });
+  }
+
+  testWidgets('a SnackBar on Riwayat leaves the date, the boxes and the detail '
+      'clear, and the last sale reachable', (tester) async {
+    var menuCalls = 0;
+    await _open(
+      tester,
+      _api((request) {
+        if (_isHistory(request)) return _ok(_historyJson(30));
+        return ++menuCalls == 1 ? _ok(_menuJson) : _boom();
+      }),
+      width: 1024,
+    );
+    await tester.tap(_card('Nasi Goreng'));
+    await tester.tap(find.byTooltip('Muat ulang'));
+    await tester.pumpAndSettle();
+    await tester.tap(_sidebar('Riwayat'));
+    await tester.pumpAndSettle();
+    await tester.tap(_saleRow(1));
+    await tester.pumpAndSettle();
+
+    final snackBar = tester.getRect(find.byType(SnackBar));
+    expect(snackBar.left, greaterThanOrEqualTo(200));
+    expect(snackBar.right, lessThanOrEqualTo(1024 - 320));
+    for (final finder in [
+      find.byTooltip('Hari sebelumnya'),
+      find.byTooltip('Hari berikutnya'),
+      find.text('Total Pemasukan'),
+      find.text('Jumlah Transaksi'),
+      _inDetail(find.text('Total')),
+    ]) {
+      expect(finder.hitTestable(), findsOneWidget, reason: '$finder');
+      expect(
+        snackBar.overlaps(tester.getRect(finder)),
+        isFalse,
+        reason: '$finder',
+      );
+    }
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.scrollUntilVisible(
+      _saleRow(30),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(HistoryPane),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(_saleRow(30));
+    await tester.pumpAndSettle();
+    expect(_inDetail(find.text('Terjual 30')), findsOneWidget);
   });
 
   testWidgets('the sidebar names the cashier and Keluar logs out', (

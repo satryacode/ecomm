@@ -1,16 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../services/api_service.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/catalog_view_model.dart';
-import 'history_view.dart';
+import '../viewmodels/history_view_model.dart';
 import 'payment_view.dart';
 import 'widgets/app_shell.dart';
 import 'widgets/catalog_pane.dart';
+import 'widgets/history_pane.dart';
 import 'widgets/order_panel.dart';
+import 'widgets/transaction_detail_panel.dart';
 
-/// The one screen the cashier works on: the catalogue and the order, side by
-/// side.
+/// The one screen the cashier works on. Katalog shows the menu and the order
+/// side by side; Riwayat shows a day's sales and the chosen one.
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
 
@@ -25,6 +28,10 @@ class _HomeViewState extends State<HomeView> {
   // restored comes back on the same category.
   MenuCategory _category = MenuCategory.makanan;
 
+  // Also held above the shell, so the date and the chosen sale survive the
+  // same resize. Each visit to Riwayat gets a new one; Katalog has none.
+  HistoryViewModel? _history;
+
   @override
   void initState() {
     super.initState();
@@ -36,18 +43,36 @@ class _HomeViewState extends State<HomeView> {
     // called during build". Waiting for the frame to finish is the fix: by
     // then the tree is mounted and a rebuild is allowed.
     //
-    // HistoryView does not need this because it creates its own view model in
-    // build() and calls load() in the provider's `create`, where nothing is
-    // listening yet. This view model is created in main.dart, above
-    // MaterialApp, so it already has listeners by the time this screen opens.
+    // The history view model needs no such care: it is created on a tap, and
+    // nothing listens to it until the next build. This one is created in
+    // main.dart, above MaterialApp, so it already has listeners by the time
+    // this screen opens.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<CatalogViewModel>().loadMenuItems();
     });
   }
 
   @override
+  void dispose() {
+    _history?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthViewModel>();
+    final (content, panel) = switch (_section) {
+      AppSection.katalog => (
+        CatalogPane(
+          category: _category,
+          onCategory: (category) => setState(() => _category = category),
+          onRefresh: _refresh,
+        ),
+        OrderPanel(onPay: _pay),
+      ),
+      // Never null here: _openSection sets the two together.
+      AppSection.riwayat => _historyColumns(_history!),
+    };
 
     return AppShell(
       section: _section,
@@ -55,25 +80,39 @@ class _HomeViewState extends State<HomeView> {
       // Null only between logging out and the login screen replacing this one.
       cashierName: auth.cashierName ?? '',
       onLogout: auth.logout,
-      content: CatalogPane(
-        category: _category,
-        onCategory: (category) => setState(() => _category = category),
-        onRefresh: _refresh,
-      ),
-      panel: OrderPanel(onPay: _pay),
+      content: content,
+      panel: panel,
     );
   }
 
-  /// Riwayat is a screen of its own, pushed over this one. The sidebar marks
-  /// Katalog again once the cashier is back.
-  Future<void> _openSection(AppSection section) async {
-    // Already there: the catalogue, or a history screen still sliding in.
+  /// The list and, beside it, the detail: both read the same [history].
+  (Widget, Widget) _historyColumns(HistoryViewModel history) {
+    return (
+      ChangeNotifierProvider.value(value: history, child: const HistoryPane()),
+      ListenableBuilder(
+        listenable: history,
+        builder: (_, _) =>
+            TransactionDetailPanel(transaction: history.selected),
+      ),
+    );
+  }
+
+  void _openSection(AppSection section) {
     if (section == _section) return;
 
-    setState(() => _section = section);
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const HistoryView()));
-    if (mounted) setState(() => _section = AppSection.katalog);
+    // A sale on its way to the server ends by pushing the payment screen over
+    // whatever is showing. Over Riwayat, Ubah pesanan would then bring the
+    // cashier back there instead of to the order.
+    if (context.read<CatalogViewModel>().isSubmitting) return;
+
+    setState(() {
+      _section = section;
+      // Every visit starts afresh: on today, with what the server has now.
+      _history?.dispose();
+      _history = section == AppSection.riwayat
+          ? (HistoryViewModel(context.read<ApiService>())..load())
+          : null;
+    });
   }
 
   /// A failed refresh with items on screen keeps the grid and says so in a
