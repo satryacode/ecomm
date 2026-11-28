@@ -23,8 +23,12 @@ class PaymentView extends StatefulWidget {
   State<PaymentView> createState() => _PaymentViewState();
 }
 
-/// Which of the three buttons was pressed, so only that one shows a spinner.
-enum _Pressed { selesai, ubahPesanan, batal }
+/// What started the request in flight, so only that button shows a spinner.
+/// [waktuHabis] is the expiry and its Coba lagi.
+enum _Pressed { selesai, ubahPesanan, batal, waktuHabis }
+
+/// Below this many seconds the countdown turns to the warning colour.
+const int _warningSeconds = 15;
 
 const double _pagePadding = 24;
 const double _columnGap = 32;
@@ -55,11 +59,21 @@ double _wideQrSize(BoxConstraints body) {
 class _PaymentViewState extends State<PaymentView> {
   _Pressed? _pressed;
 
+  // The time ran out and the sale could not be cancelled: Coba lagi is the
+  // way to try again.
+  bool _expiryFailed = false;
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
-      create: (context) =>
-          PaymentViewModel(context.read<ApiService>(), widget.transaction),
+      // The clock starts with the view model, as the screen appears.
+      create: (context) {
+        final payment = PaymentViewModel(
+          context.read<ApiService>(),
+          widget.transaction,
+        );
+        return payment..startCountdown(onExpired: () => _expire(payment));
+      },
       // canPop false: no back gesture may abandon a sale the server holds as pending.
       child: PopScope(
         canPop: false,
@@ -117,7 +131,7 @@ class _PaymentViewState extends State<PaymentView> {
     );
   }
 
-  /// What is being paid, then the three buttons.
+  /// The time left, what is being paid, then the three buttons.
   Widget _buildActions(BuildContext context, PaymentViewModel payment) {
     final textTheme = Theme.of(context).textTheme;
     final busy = payment.isSubmitting;
@@ -127,6 +141,13 @@ class _PaymentViewState extends State<PaymentView> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Coba lagi sits beside the clock, so its arrival does not move the
+        // buttons below.
+        _Countdown(
+          secondsLeft: payment.secondsLeft,
+          trailing: _buildExpiryControl(payment),
+        ),
+        const SizedBox(height: 12),
         // A very large total shrinks rather than breaking in two.
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -153,7 +174,10 @@ class _PaymentViewState extends State<PaymentView> {
               fontWeight: FontWeight.bold,
             ),
           ),
-          onPressed: busy ? null : () => _complete(context),
+          // An expired QR can no longer be paid.
+          onPressed: busy || payment.isExpired
+              ? null
+              : () => _complete(context),
           child: busy && _pressed == _Pressed.selesai
               ? const _Spinner()
               : const Text('Selesai'),
@@ -188,6 +212,20 @@ class _PaymentViewState extends State<PaymentView> {
           ],
         ),
       ],
+    );
+  }
+
+  /// What stands beside the clock once the time is up: a spinner while the
+  /// first cancel is on its way, and Coba lagi after one has failed.
+  Widget? _buildExpiryControl(PaymentViewModel payment) {
+    final expiring = payment.isSubmitting && _pressed == _Pressed.waktuHabis;
+
+    if (!_expiryFailed) return expiring ? const _Spinner() : null;
+
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(minimumSize: const Size(128, 48)),
+      onPressed: payment.isSubmitting ? null : () => _expire(payment),
+      child: expiring ? const _Spinner() : const Text('Coba lagi'),
     );
   }
 
@@ -295,20 +333,53 @@ class _PaymentViewState extends State<PaymentView> {
   /// the whole order is exactly what this button exists to avoid.
   Future<void> _changeOrder(BuildContext context) async {
     final payment = context.read<PaymentViewModel>();
+
+    if (payment.isSubmitting) return;
+
+    setState(() => _pressed = _Pressed.ubahPesanan);
+    await _cancelKeepingOrder(payment);
+  }
+
+  /// The time ran out, or the cashier pressed Coba lagi after that cancel
+  /// failed. An unpaid sale is cancelled and the order is kept. When the
+  /// cancel fails the sale may still be pending, so this screen stays and
+  /// offers Coba lagi: the clock is dead and will not ask again.
+  Future<void> _expire(PaymentViewModel payment) async {
+    if (!mounted || payment.isSubmitting) return;
+
+    // A message about an earlier attempt must not delay the outcome of this
+    // one.
+    ScaffoldMessenger.of(context).clearSnackBars();
+
+    setState(() => _pressed = _Pressed.waktuHabis);
+    final stayed = await _cancelKeepingOrder(
+      payment,
+      notice: 'Waktu pembayaran habis. Pesanan masih tersimpan.',
+    );
+    if (stayed && mounted) setState(() => _expiryFailed = true);
+  }
+
+  /// Cancels the sale and goes back to the order with the cart as it was,
+  /// saying [notice] if there is one. True when the cancel failed in a way
+  /// that keeps the cashier on this screen.
+  Future<bool> _cancelKeepingOrder(
+    PaymentViewModel payment, {
+    String? notice,
+  }) async {
     final catalog = context.read<CatalogViewModel>();
     final auth = context.read<AuthViewModel>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
 
-    if (payment.isSubmitting) return;
-
-    setState(() => _pressed = _Pressed.ubahPesanan);
     final cancelled = await payment.cancel();
-    if (!context.mounted) return;
+    if (!mounted) return false;
 
     if (cancelled) {
       // Back to the order screen, which is still underneath this one.
       navigator.pop();
+      if (notice != null) {
+        messenger.showSnackBar(SnackBar(content: Text(notice)));
+      }
 
       // Re-check the stock before the cashier edits against it. The numbers
       // the catalogue is holding were read before this sale was rung up, and
@@ -319,20 +390,26 @@ class _PaymentViewState extends State<PaymentView> {
 
       final failure = catalog.errorMessage;
       if (failure != null) {
+        final stale = 'Stok di layar mungkin sudah usang: $failure';
+        // As in _endSale: one line with both facts, not a second SnackBar
+        // queued behind the notice.
+        if (notice != null) messenger.removeCurrentSnackBar();
         messenger.showSnackBar(
-          SnackBar(content: Text('Stok di layar mungkin sudah usang: $failure')),
+          SnackBar(
+            content: Text(notice == null ? stale : '$notice $stale'),
+          ),
         );
       }
-      return;
+      return false;
     }
 
     final message = payment.errorMessage;
-    if (message == null) return;
+    if (message == null) return false;
 
     // A dead token cannot edit an order any more than it can pay for one.
     if (payment.errorStatusCode == 401) {
       _endSession(auth, navigator, messenger, message);
-      return;
+      return false;
     }
 
     // The same 409 Batal gets, and it means the same thing: the sale is no
@@ -342,10 +419,11 @@ class _PaymentViewState extends State<PaymentView> {
     // till ends the day short.
     if (payment.errorStatusCode == 409) {
       await _endSale(catalog, navigator, messenger, message);
-      return;
+      return false;
     }
 
     messenger.showSnackBar(SnackBar(content: Text(message)));
+    return true;
   }
 
   /// The sale is over, however it ended: empty the cart, reload the stock it
@@ -401,6 +479,65 @@ class _PaymentViewState extends State<PaymentView> {
     navigator.popUntil((route) => route.isFirst);
     auth.endSession();
     messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// The time left to pay: large digits over a bar that empties.
+class _Countdown extends StatelessWidget {
+  const _Countdown({required this.secondsLeft, this.trailing});
+
+  final int secondsLeft;
+
+  /// Shown beside the digits.
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final hurry = secondsLeft < _warningSeconds;
+    final minutes = '${secondsLeft ~/ 60}'.padLeft(2, '0');
+    final seconds = '${secondsLeft % 60}'.padLeft(2, '0');
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Waktu pembayaran', style: textTheme.titleSmall),
+                  Text(
+                    '$minutes:$seconds',
+                    key: const Key('countdown-text'),
+                    style: textTheme.displaySmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: hurry ? AppColors.warning : AppColors.accentText,
+                      // Equal-width digits, so the time does not jitter.
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(
+          key: const Key('countdown-bar'),
+          value: secondsLeft / PaymentViewModel.countdownSeconds,
+          minHeight: 8,
+          borderRadius: BorderRadius.circular(4),
+          // Set here: the theme draws progress in the text colour. The dark
+          // track is what lets the pale accent show.
+          color: hurry ? AppColors.warning : AppColors.accent,
+          backgroundColor: AppColors.sidebar,
+        ),
+      ],
+    );
   }
 }
 

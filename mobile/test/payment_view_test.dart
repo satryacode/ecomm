@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/rendering.dart';
@@ -117,7 +118,7 @@ String _pendingWithLinesJson(int count) {
 /// Bayar always creates the sale, answering [pendingJson]; [answer] decides
 /// everything else.
 ApiService _api(
-  http.Response Function(String path) answer, {
+  FutureOr<http.Response> Function(String path) answer, {
   String? pendingJson,
 }) {
   return ApiService(client: MockClient((request) async {
@@ -210,6 +211,83 @@ Future<void> _openLayout(
     CatalogViewModel(api),
     size: size,
   );
+}
+
+http.Response _ok(String body) {
+  return http.Response(body, 200, headers: _jsonHeaders);
+}
+
+/// A server for the countdown tests: it counts what reaches it, numbers the
+/// sales from 8, and lets a test choose how cancel, complete and the menu
+/// answer.
+class _Server {
+  int sales = 0;
+  int menuLoads = 0;
+
+  /// The path of every cancel request, in order.
+  final List<String> cancels = [];
+
+  FutureOr<http.Response> Function() onCancel = () => _ok(_cancelledJson);
+  FutureOr<http.Response> Function() onComplete = () => _ok(_paidJson);
+  http.Response Function() onMenu = () => _ok(_menuJson);
+
+  /// Lines in the pending sale, for the order summary.
+  int lines = 0;
+
+  late final ApiService api = ApiService(client: MockClient((request) async {
+    final path = request.url.path;
+    if (path.endsWith('/login')) return _ok(_loginJson);
+    if (path.endsWith('/menu-items')) {
+      menuLoads++;
+      return onMenu();
+    }
+    if (path.endsWith('/cancel')) {
+      cancels.add(path);
+      return onCancel();
+    }
+    if (path.endsWith('/complete')) return onComplete();
+    if (request.method == 'POST' && path.endsWith('/transactions')) {
+      final sale = jsonDecode(_pendingWithLinesJson(lines)) as Map;
+      (sale['data'] as Map)['id'] = 8 + sales++;
+      return http.Response(jsonEncode(sale), 201, headers: _jsonHeaders);
+    }
+    return http.Response('{}', 500, headers: _jsonHeaders);
+  }));
+
+  late final AuthViewModel auth = AuthViewModel(api);
+  late final CatalogViewModel catalog = CatalogViewModel(api);
+
+  /// Opens the payment screen, with one Nasi Goreng in the cart. The clock
+  /// has just started: less than a second of it has passed.
+  Future<void> openPayment(
+    WidgetTester tester, {
+    Size size = const Size(1280, 800),
+  }) {
+    return _openPayment(tester, api, auth, catalog, size: size);
+  }
+}
+
+Never _noConnection() => throw http.ClientException('no connection');
+
+const _expiredNotice = 'Waktu pembayaran habis. Pesanan masih tersimpan.';
+const _oneInCart = 'Rp10.000 × 1  =  Rp10.000';
+
+final _countdownText = find.byKey(const Key('countdown-text'));
+final _countdownBar = find.byKey(const Key('countdown-bar'));
+final _retry = find.widgetWithText(OutlinedButton, 'Coba lagi');
+
+String _clock(WidgetTester tester) {
+  return tester.widget<Text>(_countdownText).data!;
+}
+
+/// Lets [seconds] pass on the payment screen, then lets the screen settle.
+Future<void> _wait(WidgetTester tester, int seconds) async {
+  await tester.pump(Duration(seconds: seconds));
+  await tester.pumpAndSettle();
+}
+
+bool _isEnabled(WidgetTester tester, Finder button) {
+  return tester.widget<ButtonStyleButton>(button).onPressed != null;
 }
 
 final _qr = find.byType(Image);
@@ -666,4 +744,358 @@ void main() {
       lessThan(tester.getRect(_selesai).top),
     );
   });
+
+  testWidgets('the countdown starts at 01:00 and drops with each second',
+      (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+
+    expect(find.text('Waktu pembayaran'), findsOneWidget);
+    expect(_clock(tester), '01:00');
+    LinearProgressIndicator bar() =>
+        tester.widget<LinearProgressIndicator>(_countdownBar);
+    expect(bar().value, 1);
+    expect(
+      tester.getRect(_countdownBar).top,
+      greaterThanOrEqualTo(tester.getRect(_countdownText).bottom),
+    );
+
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(_clock(tester), '00:59');
+    expect(bar().value, 59 / 60);
+  });
+
+  testWidgets('the countdown turns to the warning colour under 15 seconds',
+      (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+    Color? textColor() => tester.widget<Text>(_countdownText).style!.color;
+    Color? barColor() =>
+        tester.widget<LinearProgressIndicator>(_countdownBar).color;
+
+    await tester.pump(const Duration(seconds: 44));
+    expect(_clock(tester), '00:16');
+    expect(textColor(), AppColors.accentText);
+    expect(barColor(), AppColors.accent);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(_clock(tester), '00:15');
+    expect(textColor(), AppColors.accentText);
+    expect(barColor(), AppColors.accent);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(_clock(tester), '00:14');
+    expect(textColor(), AppColors.warning);
+    expect(barColor(), AppColors.warning);
+  });
+
+  testWidgets('an expired sale is cancelled and the order is kept',
+      (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+    expect(server.menuLoads, 1);
+
+    await _wait(tester, 60);
+
+    expect(server.cancels, hasLength(1));
+    expect(server.cancels.single, endsWith('/transactions/8/cancel'));
+    expect(find.byType(PaymentView), findsNothing);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text(_oneInCart)), findsOneWidget);
+    expect(server.catalog.cartItemCount, 1);
+    expect(find.text(_expiredNotice), findsOneWidget);
+    expect(server.menuLoads, 2);
+  });
+
+  testWidgets('Bayar after an expiry claims a new transaction', (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+    await _wait(tester, 60);
+
+    await tester.tap(_inPanel(find.text('Bayar')));
+    await tester.pumpAndSettle();
+
+    expect(server.sales, 2);
+    expect(
+      tester.widget<PaymentView>(find.byType(PaymentView)).transaction.id,
+      9,
+    );
+    // The new sale has a clock of its own.
+    expect(_clock(tester), '01:00');
+    expect(_retry, findsNothing);
+  });
+
+  testWidgets('an expiry that cannot cancel stays and offers Coba lagi',
+      (tester) async {
+    final server = _Server()..onCancel = _noConnection;
+    await server.openPayment(tester);
+    expect(_retry, findsNothing);
+
+    await _wait(tester, 60);
+
+    expect(server.cancels, hasLength(1));
+    expect(find.byType(PaymentView), findsOneWidget);
+    expect(find.byType(HomeView), findsNothing);
+    expect(_clock(tester), '00:00');
+    expect(_retry.hitTestable(), findsOneWidget);
+    expect(find.textContaining('Tidak bisa terhubung'), findsOneWidget);
+    expect(find.text(_expiredNotice), findsNothing);
+    expect(_isEnabled(tester, _selesai), isFalse);
+    expect(_isEnabled(tester, _ubah), isTrue);
+    expect(_isEnabled(tester, _batal), isTrue);
+
+    server.onCancel = () => _ok(_cancelledJson);
+    await tester.tap(_retry);
+    await tester.pumpAndSettle();
+
+    expect(server.cancels, hasLength(2));
+    expect(find.byType(PaymentView), findsNothing);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text(_oneInCart)), findsOneWidget);
+    // Not queued behind the message about the first attempt.
+    expect(find.text(_expiredNotice), findsOneWidget);
+    expect(server.menuLoads, 2);
+  });
+
+  testWidgets('a retry that fails again can be retried once more',
+      (tester) async {
+    final server = _Server()..onCancel = _noConnection;
+    await server.openPayment(tester);
+    await _wait(tester, 60);
+
+    final answer = Completer<http.Response>();
+    server.onCancel = () => answer.future;
+    await tester.tap(_retry);
+    await tester.pump();
+
+    // While the retry is on its way its button spins and nothing else may be
+    // pressed. The label is gone, so it is found as the first outlined button.
+    final retryButton = find.byType(OutlinedButton).first;
+    expect(
+      find.descendant(
+        of: retryButton,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(_isEnabled(tester, retryButton), isFalse);
+    expect(_isEnabled(tester, _selesai), isFalse);
+    expect(_isEnabled(tester, _ubah), isFalse);
+    expect(_isEnabled(tester, _batal), isFalse);
+
+    answer.complete(
+      http.Response('{"message":"boom"}', 500, headers: _jsonHeaders),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PaymentView), findsOneWidget);
+    expect(_clock(tester), '00:00');
+    expect(_isEnabled(tester, _retry), isTrue);
+    expect(_isEnabled(tester, _selesai), isFalse);
+    // The clock is dead: only the cashier sends another request.
+    await _wait(tester, 120);
+    expect(server.cancels, hasLength(2));
+  });
+
+  testWidgets('the screen shows it is busy while the expiry cancels',
+      (tester) async {
+    final answer = Completer<http.Response>();
+    final server = _Server()..onCancel = () => answer.future;
+    await server.openPayment(tester);
+
+    await tester.pump(const Duration(seconds: 60));
+
+    expect(_clock(tester), '00:00');
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(_retry, findsNothing);
+    expect(_isEnabled(tester, _selesai), isFalse);
+    expect(_isEnabled(tester, _ubah), isFalse);
+    expect(_isEnabled(tester, _batal), isFalse);
+
+    answer.complete(_ok(_cancelledJson));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeView), findsOneWidget);
+  });
+
+  testWidgets('a 401 at expiry ends the session, with no Coba lagi',
+      (tester) async {
+    final server = _Server()
+      ..onCancel = () =>
+          http.Response(_unauthenticatedJson, 401, headers: _jsonHeaders);
+    await server.openPayment(tester);
+
+    await _wait(tester, 60);
+
+    expect(server.cancels, hasLength(1));
+    expect(find.byType(PaymentView), findsNothing);
+    expect(find.byType(LoginView), findsOneWidget);
+    expect(find.text('Coba lagi'), findsNothing);
+    expect(server.auth.isLoggedIn, isFalse);
+    expect(server.api.token, isNull);
+    expect(
+      find.text('Sesi Anda sudah berakhir. Silakan login lagi.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a 409 at expiry closes the sale, as Batal does', (tester) async {
+    final server = _Server()
+      ..onCancel =
+          () => http.Response(_notPendingJson, 409, headers: _jsonHeaders);
+    await server.openPayment(tester);
+
+    await _wait(tester, 60);
+
+    expect(find.byType(PaymentView), findsNothing);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
+    expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
+    expect(server.catalog.cartItemCount, 0);
+  });
+
+  testWidgets('an expiry whose reload fails says why and that stock is stale',
+      (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+    server.onMenu =
+        () => http.Response('{"message":"boom"}', 500, headers: _jsonHeaders);
+
+    await _wait(tester, 60);
+
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(server.catalog.cartItemCount, 1);
+    // Both facts in the one SnackBar on screen.
+    expect(
+      find.textContaining('$_expiredNotice Stok di layar mungkin sudah usang'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Selesai stops the clock while its request is on its way',
+      (tester) async {
+    final answer = Completer<http.Response>();
+    final server = _Server()..onComplete = () => answer.future;
+    await server.openPayment(tester);
+
+    await tester.pump(const Duration(seconds: 55));
+    await tester.tap(_selesai);
+    // Past the sixtieth second, inside the request's ten-second timeout.
+    await tester.pump(const Duration(seconds: 8));
+
+    expect(server.cancels, isEmpty);
+    expect(find.byType(PaymentView), findsOneWidget);
+    expect(_clock(tester), '00:05');
+
+    answer.complete(_ok(_paidJson));
+    await tester.pumpAndSettle();
+
+    expect(server.cancels, isEmpty);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(find.text('Transaksi selesai.'), findsOneWidget);
+    expect(server.catalog.cartItemCount, 0);
+  });
+
+  testWidgets('the clock does not expire a sale behind a dialog',
+      (tester) async {
+    final server = _Server()
+      ..onComplete = () => http.Response(
+            '{"message":"Stok Nasi Goreng tidak cukup."}',
+            409,
+            headers: _jsonHeaders,
+          );
+    await server.openPayment(tester);
+
+    await tester.tap(_selesai);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await _wait(tester, 120);
+
+    expect(server.cancels, isEmpty);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tap(find.text('Tutup'));
+    await tester.pumpAndSettle();
+    await tester.tap(_batal);
+    await tester.pumpAndSettle();
+
+    expect(server.cancels, hasLength(1));
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(find.text('Transaksi dibatalkan.'), findsOneWidget);
+  });
+
+  testWidgets('leaving the payment screen stops the clock', (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+
+    await tester.tap(_ubah);
+    await tester.pumpAndSettle();
+    await _wait(tester, 120);
+
+    // The test framework also fails this test if a timer is left pending.
+    expect(server.cancels, hasLength(1));
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(find.text(_expiredNotice), findsNothing);
+    expect(server.catalog.cartItemCount, 1);
+  });
+
+  testWidgets('resizing the window does not restart the clock', (tester) async {
+    final server = _Server();
+    await server.openPayment(tester);
+
+    await tester.pump(const Duration(seconds: 30));
+    final before = _clock(tester);
+    expect(before, '00:30');
+
+    // pump() lets no time pass, so only the layout can change the clock.
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pump();
+    expect(_clock(tester), before);
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    expect(_clock(tester), before);
+
+    await _wait(tester, 30);
+    expect(server.cancels, hasLength(1));
+    expect(find.byType(HomeView), findsOneWidget);
+  });
+
+  for (final size in const [Size(1280, 800), Size(1024, 640)]) {
+    testWidgets(
+        'the countdown, Coba lagi and the buttons are all on screen at '
+        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      final server = _Server()
+        ..lines = 25
+        ..onCancel = _noConnection;
+      await server.openPayment(tester, size: size);
+      final selesaiBefore = tester.getRect(_selesai);
+
+      await _wait(tester, 60);
+      // Let the error SnackBar, which lies over the foot of the page, leave.
+      await _wait(tester, 5);
+
+      expect(tester.takeException(), isNull);
+      for (final finder in [
+        _countdownText,
+        _countdownBar,
+        _retry,
+        _selesai,
+        _ubah,
+        _batal,
+      ]) {
+        expect(finder.hitTestable(), findsOneWidget);
+      }
+      // Whole, not only their middles: nothing needs scrolling.
+      expect(tester.getRect(_batal).bottom, lessThanOrEqualTo(size.height));
+      expect(
+        tester.getRect(_countdownText).top,
+        greaterThan(tester.getRect(find.byType(AppBar)).bottom),
+      );
+      // Coba lagi appearing moves nothing under the cashier's finger.
+      expect(tester.getRect(_selesai), selesaiBefore);
+    });
+  }
 }

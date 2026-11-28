@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 abstract final class AppColors {
   static const Color accent = Color(0xFFC6F24E);
 
+  /// [accent] darkened until it can be read as text on [page] and [card].
+  static const Color accentText = Color(0xFF4F6B0A);
+
   /// Text and icons drawn on top of [accent].
   static const Color onAccent = Color(0xFF16200C);
 
