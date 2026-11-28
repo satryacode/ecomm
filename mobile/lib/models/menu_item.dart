@@ -6,12 +6,17 @@ class MenuItem {
   final int price;
   final int stock;
 
+  /// Full address of the photo, built by the server. Null when the item has
+  /// no photo.
+  final String? imageUrl;
+
   const MenuItem({
     required this.id,
     required this.name,
     required this.category,
     required this.price,
     required this.stock,
+    this.imageUrl,
   });
 
   factory MenuItem.fromJson(Map<String, dynamic> json) {
@@ -21,6 +26,7 @@ class MenuItem {
       category: json['category'] as String,
       price: json['price'] as int,
       stock: json['stock'] as int,
+      imageUrl: json['image_url'] as String?,
     );
   }
 

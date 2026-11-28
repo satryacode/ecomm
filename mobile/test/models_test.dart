@@ -23,6 +23,22 @@ void main() {
     expect(item.isSoldOut, isTrue);
   });
 
+  test('MenuItem.fromJson reads the photo URL the server sends', () {
+    final item = MenuItem.fromJson({
+      'id': 1, 'name': 'Nasi Goreng', 'category': 'food', 'price': 10000, 'stock': 15,
+      'image_url': 'http://h/images/menu/a.jpg',
+    });
+    expect(item.imageUrl, 'http://h/images/menu/a.jpg');
+  });
+
+  test('MenuItem.fromJson keeps a null image_url as null', () {
+    final item = MenuItem.fromJson({
+      'id': 9, 'name': 'Lumpia', 'category': 'food', 'price': 5000, 'stock': 3,
+      'image_url': null,
+    });
+    expect(item.imageUrl, isNull);
+  });
+
   test('Transaction.fromJson reads a pending sale with no paid_at', () {
     final tx = Transaction.fromJson({
       'id': 8, 'status': 'pending', 'total': 23000, 'paid_at': null,
