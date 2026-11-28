@@ -2,6 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kantin_pos/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// The WCAG contrast ratio of two opaque colours, from 1 to 21.
+double _contrast(Color a, Color b) {
+  final first = a.computeLuminance() + 0.05;
+  final second = b.computeLuminance() + 0.05;
+  return first > second ? first / second : second / first;
+}
+
 void main() {
   test('the palette holds the approved values', () {
     expect(AppColors.accent, const Color(0xFFC6F24E));
@@ -13,6 +20,7 @@ void main() {
     expect(AppColors.textSecondary, const Color(0xFF6B7A66));
     expect(AppColors.warning, const Color(0xFFB8701C));
     expect(AppColors.danger, const Color(0xFFA4544F));
+    expect(AppColors.soldOutCard, const Color(0xFFF7ECEB));
   });
 
   test('the theme is built from the palette', () {
@@ -49,6 +57,43 @@ void main() {
     expect(theme.outlinedButtonTheme.style?.foregroundColor?.resolve({}),
         AppColors.text);
     expect(theme.progressIndicatorTheme.color, AppColors.text);
+  });
+
+  // Left to the default, the caret would be pale lime on a white field.
+  test('the text cursor and selection can be seen on white', () {
+    final selection = buildAppTheme().textSelectionTheme;
+
+    expect(selection.cursorColor, AppColors.text);
+    expect(selection.selectionHandleColor, AppColors.text);
+
+    // The highlight shows against the field, and the text stays readable.
+    expect(selection.selectionColor, isNotNull);
+    final highlight =
+        Color.alphaBlend(selection.selectionColor!, AppColors.card);
+    expect(_contrast(highlight, AppColors.card), greaterThan(1.4));
+    expect(_contrast(AppColors.text, highlight), greaterThan(4.5));
+  });
+
+  testWidgets('a focused text field draws its cursor in the text colour',
+      (tester) async {
+    final theme = buildAppTheme();
+    await tester.pumpWidget(MaterialApp(
+      theme: theme,
+      home: const Scaffold(body: TextField(autofocus: true)),
+    ));
+    await tester.pump();
+
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.cursorColor, AppColors.text);
+    expect(field.selectionColor, theme.textSelectionTheme.selectionColor);
+  });
+
+  test('the sold-out tint stands out and Habis stays readable on it', () {
+    expect(
+        _contrast(AppColors.soldOutCard, AppColors.card), greaterThan(1.15));
+    expect(AppColors.soldOutCard, isNot(AppColors.page));
+    expect(_contrast(AppColors.danger, AppColors.soldOutCard),
+        greaterThan(4.5));
   });
 
   // A fixed text colour must not make a disabled button look usable.

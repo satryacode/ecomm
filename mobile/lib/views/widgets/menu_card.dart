@@ -31,6 +31,9 @@ class MenuCard extends StatelessWidget {
     final textColor = soldOut ? AppColors.textSecondary : AppColors.text;
 
     return Card(
+      // The whole card is tinted when sold out: a dimmed placeholder alone is
+      // hard to tell from a card in stock. Null keeps the theme's colour.
+      color: soldOut ? AppColors.soldOutCard : null,
       // The grid already spaces the cards apart.
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -102,24 +105,29 @@ class _StockLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final soldOut = stock == 0;
+    final textTheme = Theme.of(context).textTheme;
+
+    if (stock == 0) {
+      // One size up from the stock line: this is the thing not to miss.
+      return Text(
+        'Habis',
+        maxLines: 1,
+        style: textTheme.titleSmall?.copyWith(
+          color: AppColors.danger,
+          fontWeight: FontWeight.bold,
+        ),
+      );
+    }
+
     final low = stock <= lowStockThreshold;
 
     return Text(
-      soldOut ? 'Habis' : 'Sisa $stock',
+      'Sisa $stock',
       maxLines: 1,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: soldOut
-                ? AppColors.danger
-                : low
-                    ? AppColors.warning
-                    : AppColors.textSecondary,
-            fontWeight: soldOut
-                ? FontWeight.bold
-                : low
-                    ? FontWeight.w600
-                    : null,
-          ),
+      style: textTheme.bodySmall?.copyWith(
+        color: low ? AppColors.warning : AppColors.textSecondary,
+        fontWeight: low ? FontWeight.w600 : null,
+      ),
     );
   }
 }

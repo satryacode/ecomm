@@ -36,6 +36,15 @@ Color? _textColor(WidgetTester tester, String text) {
   return tester.widget<Text>(find.text(text)).style?.color;
 }
 
+/// The colour the card is actually painted in.
+Color? _cardColor(WidgetTester tester) {
+  return tester
+      .widget<Material>(find
+          .descendant(of: find.byType(Card), matching: find.byType(Material))
+          .first)
+      .color;
+}
+
 void main() {
   testWidgets('a card shows name, price and remaining stock', (tester) async {
     var taps = 0;
@@ -151,7 +160,23 @@ void main() {
     final style = tester.widget<Text>(find.text('Habis')).style;
     expect(style?.color, AppColors.danger);
     expect(style?.fontWeight, FontWeight.bold);
+    expect(style?.fontSize, greaterThanOrEqualTo(14));
     expect(tester.widget<MenuImage>(find.byType(MenuImage)).soldOut, isTrue);
+  });
+
+  // A dimmed placeholder alone is nearly white, so the whole card is tinted.
+  testWidgets('a sold-out card without a photo is tinted', (tester) async {
+    await tester.pumpWidget(_wrap(
+        MenuCard(item: _item(stock: 0), quantityInCart: 0, onTap: () {})));
+
+    expect(_cardColor(tester), AppColors.soldOutCard);
+  });
+
+  testWidgets('a card in stock keeps the plain card colour', (tester) async {
+    await tester.pumpWidget(_wrap(
+        MenuCard(item: _item(stock: 1), quantityInCart: 0, onTap: () {})));
+
+    expect(_cardColor(tester), AppColors.card);
   });
 
   testWidgets('stock at the threshold is shown in the warning colour',
@@ -184,6 +209,27 @@ void main() {
     final text = tester.widget<Text>(find.text(name));
     expect(text.maxLines, 2);
     expect(text.overflow, TextOverflow.ellipsis);
+  });
+
+  // "Habis" is taller than the stock line. 149 x 201 is the grid's ratio at
+  // the narrow width.
+  testWidgets('a narrow sold-out card with a long name does not overflow',
+      (tester) async {
+    const name = 'Nasi Ayam Geprek Spesial Level Lima Pakai Telur';
+
+    await tester.pumpWidget(_wrap(
+        MenuCard(
+            item: _item(name: name, stock: 0),
+            quantityInCart: 0,
+            onTap: () {}),
+        width: 149,
+        height: 201));
+
+    expect(tester.takeException(), isNull);
+    final card = tester.getRect(find.byType(MenuCard));
+    expect(tester.getRect(find.text('Habis')).bottom,
+        lessThanOrEqualTo(card.bottom));
+    expect(tester.getSize(find.byType(MenuImage)).height, greaterThan(90));
   });
 
   testWidgets('a card too short for a 4:3 photo shrinks the photo, not the '

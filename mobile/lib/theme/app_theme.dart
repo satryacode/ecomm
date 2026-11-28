@@ -17,6 +17,10 @@ abstract final class AppColors {
 
   /// Sold out, errors and cancelling.
   static const Color danger = Color(0xFFA4544F);
+
+  /// Fills a sold-out card: a pale shade of [danger], light enough for
+  /// [danger] text to stay readable on it.
+  static const Color soldOutCard = Color(0xFFF7ECEB);
 }
 
 const double _cardRadius = 14;
@@ -80,6 +84,11 @@ ThemeData buildAppTheme() {
         borderSide: const BorderSide(color: AppColors.text, width: 2),
       ),
       floatingLabelStyle: const TextStyle(color: AppColors.text),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: AppColors.text,
+      selectionColor: AppColors.textSecondary.withValues(alpha: 0.35),
+      selectionHandleColor: AppColors.text,
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: AppColors.text,
