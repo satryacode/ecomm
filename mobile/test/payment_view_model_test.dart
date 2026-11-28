@@ -42,6 +42,11 @@ PaymentViewModel _viewModel(
   return PaymentViewModel(ApiService(client: MockClient(handler)), _pending);
 }
 
+/// For the countdown tests where nothing may reach the server.
+Future<http.Response> _neverCalled(http.Request request) async {
+  fail('unexpected request: ${request.url}');
+}
+
 void main() {
   test('complete turns the sale into a paid transaction', () async {
     final payment = _viewModel((request) async {
@@ -197,5 +202,183 @@ void main() {
     expect(await payment.complete(), isFalse);
     expect(payment.errorStatusCode, isNull);
     expect(payment.errorMessage, contains('config.dart'));
+  });
+
+  // The countdown tests use testWidgets for its fake clock: tester.pump(d) is
+  // what moves time, and a timer still pending at the end fails the test.
+
+  testWidgets('the countdown starts at 60 and drops by one each second',
+      (tester) async {
+    final payment = _viewModel(_neverCalled);
+    var notifications = 0;
+    payment.addListener(() => notifications++);
+
+    expect(PaymentViewModel.countdownSeconds, 60);
+    expect(payment.secondsLeft, 60);
+    expect(payment.isRunning, isFalse);
+    expect(payment.isExpired, isFalse);
+
+    payment.startCountdown(onExpired: () {});
+
+    expect(payment.secondsLeft, 60);
+    expect(payment.isRunning, isTrue);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(payment.secondsLeft, 59);
+    expect(notifications, 1);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(payment.secondsLeft, 58);
+    expect(notifications, 2);
+
+    payment.dispose();
+  });
+
+  testWidgets('onExpired fires exactly once, when the clock reaches zero',
+      (tester) async {
+    final payment = _viewModel(_neverCalled);
+    var expiries = 0;
+    payment.startCountdown(onExpired: () {
+      expiries++;
+      // The state is already final by the time the screen is told. expectSync,
+      // because this runs from the timer while pump() is still in progress.
+      expectSync(payment.isExpired, isTrue);
+      expectSync(payment.isRunning, isFalse);
+    });
+
+    await tester.pump(const Duration(seconds: 59));
+    expect(expiries, 0);
+    expect(payment.secondsLeft, 1);
+    expect(payment.isExpired, isFalse);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(expiries, 1);
+    expect(payment.secondsLeft, 0);
+    expect(payment.isExpired, isTrue);
+    expect(payment.isRunning, isFalse);
+
+    await tester.pump(const Duration(seconds: 120));
+    expect(expiries, 1);
+    expect(payment.secondsLeft, 0);
+
+    payment.dispose();
+  });
+
+  testWidgets('complete stops the clock for good', (tester) async {
+    final payment = _viewModel((request) async {
+      return http.Response(_paidBody, 200, headers: _jsonHeaders);
+    });
+    var expiries = 0;
+    payment.startCountdown(onExpired: () => expiries++);
+    await tester.pump(const Duration(seconds: 10));
+
+    final result = payment.complete();
+    await tester.pump();
+    expect(await result, isTrue);
+
+    expect(payment.isRunning, isFalse);
+    await tester.pump(const Duration(seconds: 120));
+    expect(expiries, 0);
+    expect(payment.secondsLeft, 50);
+    expect(payment.isExpired, isFalse);
+
+    payment.dispose();
+  });
+
+  testWidgets('cancel stops the clock for good', (tester) async {
+    final payment = _viewModel((request) async {
+      return http.Response(_failedBody, 200, headers: _jsonHeaders);
+    });
+    var expiries = 0;
+    payment.startCountdown(onExpired: () => expiries++);
+    await tester.pump(const Duration(seconds: 10));
+
+    final result = payment.cancel();
+    await tester.pump();
+    expect(await result, isTrue);
+
+    expect(payment.isRunning, isFalse);
+    await tester.pump(const Duration(seconds: 120));
+    expect(expiries, 0);
+    expect(payment.secondsLeft, 50);
+    expect(payment.isExpired, isFalse);
+
+    payment.dispose();
+  });
+
+  testWidgets('the clock is stopped before the server answers', (tester) async {
+    final gate = Completer<http.Response>();
+    final payment = _viewModel((request) => gate.future);
+    payment.startCountdown(onExpired: () {});
+    await tester.pump(const Duration(seconds: 10));
+
+    final result = payment.complete();
+
+    expect(payment.isSubmitting, isTrue);
+    expect(payment.isRunning, isFalse);
+
+    gate.complete(http.Response(_paidBody, 200, headers: _jsonHeaders));
+    await tester.pump();
+    expect(await result, isTrue);
+
+    payment.dispose();
+  });
+
+  testWidgets('a refused complete leaves the clock dead', (tester) async {
+    final payment = _viewModel((request) async {
+      return http.Response(_conflictBody, 409, headers: _jsonHeaders);
+    });
+    var expiries = 0;
+    payment.startCountdown(onExpired: () => expiries++);
+    await tester.pump(const Duration(seconds: 10));
+
+    final result = payment.complete();
+    await tester.pump();
+    expect(await result, isFalse);
+    expect(payment.transaction.isPending, isTrue);
+
+    expect(payment.isRunning, isFalse);
+    // The clock never runs again on this screen, even if asked to.
+    payment.startCountdown(onExpired: () => expiries++);
+    expect(payment.isRunning, isFalse);
+
+    await tester.pump(const Duration(seconds: 120));
+    expect(expiries, 0);
+    expect(payment.secondsLeft, 50);
+    expect(payment.isExpired, isFalse);
+
+    payment.dispose();
+  });
+
+  testWidgets('dispose before expiry leaves no timer behind', (tester) async {
+    final payment = _viewModel(_neverCalled);
+    var expiries = 0;
+    payment.startCountdown(onExpired: () => expiries++);
+    await tester.pump(const Duration(seconds: 10));
+
+    payment.dispose();
+
+    expect(payment.isRunning, isFalse);
+    await tester.pump(const Duration(seconds: 120));
+    expect(expiries, 0);
+    expect(payment.secondsLeft, 50);
+  });
+
+  testWidgets('a second startCountdown while running is ignored',
+      (tester) async {
+    final payment = _viewModel(_neverCalled);
+    var first = 0;
+    var second = 0;
+    payment.startCountdown(onExpired: () => first++);
+    payment.startCountdown(onExpired: () => second++);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(payment.secondsLeft, 59);
+
+    await tester.pump(const Duration(seconds: 59));
+    expect(first, 1);
+    expect(second, 0);
+
+    payment.dispose();
   });
 }
