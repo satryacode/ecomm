@@ -33,3 +33,6 @@ Task 3: complete (commits 9162afd..88385fb, review clean)
 Task 3: resolved myself - reviewer flagged (unverifiable) whether a real-DB command ran against ecomm; phpunit.xml pins DB_DATABASE=ecomm_test for all artisan test runs, so this is structurally safe regardless of shell history. No action needed.
 Task 3: minor (deferred): down() runs an unconditional UPDATE for all 22 names incl. Susu Kotak (harmless no-op)
 Task 4: stopped by owner before completion (handed off to another laptop) - no commits made, working tree clean. Resume by dispatching the Task 4 implementer fresh (task-4-brief.md already written) once work continues.
+Env (this laptop, 2026-11-28): Laragon PHP C:/laragon/bin/php/php-8.3.37-Win32-vs16-x64/php.exe, mysqldump in C:/laragon/bin/mysql/mysql-8.4.3-winx64/bin, Flutter C:/src/flutter/bin/flutter. superpowers skill not installed: SDD run by hand. Baseline at d051070: backend 81 pass, flutter 72 pass, analyze clean. ecomm here is a fresh local db (migrate:fresh --seed run once at setup, before task.md was read).
+Task 4: complete (commits d051070..e1016e9, review APPROVED)
+Task 4: minor (deferred): menu_image_test cannot catch loss of SizedBox.expand (tight constraints in _wrap; add Align and assert first-pump size); loading frameBuilder box untested

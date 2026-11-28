@@ -1,0 +1,249 @@
+e1016e9 feat(mobile): read image_url and add MenuImage with a no-photo placeholder
+ mobile/lib/models/menu_item.dart         |  6 +++
+ mobile/lib/views/widgets/menu_image.dart | 60 +++++++++++++++++++++
+ mobile/test/menu_image_test.dart         | 90 ++++++++++++++++++++++++++++++++
+ mobile/test/models_test.dart             | 16 ++++++
+ 4 files changed, 172 insertions(+)
+diff --git a/mobile/lib/models/menu_item.dart b/mobile/lib/models/menu_item.dart
+index 5ceea1d..ad1559a 100644
+--- a/mobile/lib/models/menu_item.dart
++++ b/mobile/lib/models/menu_item.dart
+@@ -1,29 +1,35 @@
+ /// One card in the catalogue, as the server describes it.
+ class MenuItem {
+   final int id;
+   final String name;
+   final String category;
+   final int price;
+   final int stock;
+ 
++  /// Full address of the photo, built by the server. Null when the item has
++  /// no photo.
++  final String? imageUrl;
++
+   const MenuItem({
+     required this.id,
+     required this.name,
+     required this.category,
+     required this.price,
+     required this.stock,
++    this.imageUrl,
+   });
+ 
+   factory MenuItem.fromJson(Map<String, dynamic> json) {
+     return MenuItem(
+       id: json['id'] as int,
+       name: json['name'] as String,
+       category: json['category'] as String,
+       price: json['price'] as int,
+       stock: json['stock'] as int,
++      imageUrl: json['image_url'] as String?,
+     );
+   }
+ 
+   bool get isSoldOut => stock == 0;
+   bool get isFood => category == 'food';
+ }
+diff --git a/mobile/lib/views/widgets/menu_image.dart b/mobile/lib/views/widgets/menu_image.dart
+new file mode 100644
+index 0000000..c2fbaa5
+--- /dev/null
++++ b/mobile/lib/views/widgets/menu_image.dart
+@@ -0,0 +1,60 @@
++import 'package:material_ui/material_ui.dart';
++
++/// The photo area of one catalogue card. It fills whatever space its parent
++/// gives it, so the card keeps the same size while the photo is loading, when
++/// it fails to load, and when the item has no photo at all.
++class MenuImage extends StatelessWidget {
++  const MenuImage({super.key, required this.url, required this.soldOut});
++
++  /// The `image_url` the API sent, used as it is. Null means no photo.
++  final String? url;
++
++  /// A sold-out item's photo is dimmed.
++  final bool soldOut;
++
++  @override
++  Widget build(BuildContext context) {
++    final url = this.url;
++    final picture = url == null
++        ? const _NoPhoto()
++        : Image.network(
++            url,
++            fit: BoxFit.cover,
++            // A plain box holds the space until the first frame arrives.
++            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
++              if (wasSynchronouslyLoaded || frame != null) return child;
++              return ColoredBox(
++                color: Theme.of(context).colorScheme.surfaceContainerHighest,
++              );
++            },
++            // A 404 or a dead network looks the same as "no photo".
++            errorBuilder: (context, error, stackTrace) => const _NoPhoto(),
++          );
++
++    return SizedBox.expand(
++      child: soldOut ? Opacity(opacity: 0.4, child: picture) : picture,
++    );
++  }
++}
++
++/// A tinted surface with a muted icon, so it reads as "no photo" rather than
++/// as a picture that broke.
++class _NoPhoto extends StatelessWidget {
++  const _NoPhoto() : super(key: const ValueKey('menu-image-placeholder'));
++
++  @override
++  Widget build(BuildContext context) {
++    final colors = Theme.of(context).colorScheme;
++
++    return ColoredBox(
++      color: colors.surfaceContainerHighest,
++      child: Center(
++        child: Icon(
++          Icons.restaurant_menu,
++          size: 40,
++          color: colors.onSurfaceVariant.withValues(alpha: 0.5),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/mobile/test/menu_image_test.dart b/mobile/test/menu_image_test.dart
+new file mode 100644
+index 0000000..5de5b7d
+--- /dev/null
++++ b/mobile/test/menu_image_test.dart
+@@ -0,0 +1,90 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:kantin_pos/views/widgets/menu_image.dart';
++import 'package:material_ui/material_ui.dart';
++
++const _placeholder = ValueKey('menu-image-placeholder');
++
++/// The photo area of a catalogue card at the 1280 reference width.
++Widget _wrap(Widget child) {
++  return MaterialApp(
++    home: Scaffold(
++      body: Center(child: SizedBox(width: 175, height: 131, child: child)),
++    ),
++  );
++}
++
++/// True when something above the picture (inside MenuImage) fades or filters it.
++Finder _dimmerAbove(Finder picture) {
++  return find.descendant(
++    of: find.byType(MenuImage),
++    matching: find.ancestor(
++      of: picture,
++      matching: find.byWidgetPredicate(
++          (w) => w is ColorFiltered || (w is Opacity && w.opacity < 1)),
++    ),
++  );
++}
++
++void main() {
++  testWidgets('an item without a photo shows the placeholder', (tester) async {
++    await tester.pumpWidget(_wrap(const MenuImage(url: null, soldOut: false)));
++
++    expect(find.byKey(_placeholder), findsOneWidget);
++    expect(find.byIcon(Icons.restaurant_menu), findsOneWidget);
++    expect(find.byType(Image), findsNothing);
++    expect(tester.getSize(find.byKey(_placeholder)), const Size(175, 131));
++  });
++
++  testWidgets('a photo URL is loaded over the network, covering the area',
++      (tester) async {
++    const url = 'http://h/images/menu/a.jpg';
++
++    await tester.pumpWidget(_wrap(const MenuImage(url: url, soldOut: false)));
++
++    final image = tester.widget<Image>(find.byType(Image));
++    expect(image.image, isA<NetworkImage>());
++    expect((image.image as NetworkImage).url, url);
++    expect(image.fit, BoxFit.cover);
++    expect(tester.getSize(find.byType(Image)), const Size(175, 131));
++
++    // Let the (failing) test request finish before the test ends.
++    await tester.pumpAndSettle();
++  });
++
++  testWidgets('a photo that fails to load keeps its size and shows the '
++      'placeholder', (tester) async {
++    // flutter_test's HTTP client answers every request with 400.
++    await tester.pumpWidget(_wrap(const MenuImage(
++        url: 'http://h/images/menu/missing.jpg', soldOut: false)));
++    expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
++
++    await tester.pumpAndSettle();
++
++    expect(find.byKey(_placeholder), findsOneWidget);
++    expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
++    expect(tester.getSize(find.byKey(_placeholder)), const Size(175, 131));
++    expect(tester.takeException(), isNull);
++  });
++
++  testWidgets('an item in stock is not dimmed', (tester) async {
++    await tester.pumpWidget(_wrap(const MenuImage(url: null, soldOut: false)));
++
++    expect(_dimmerAbove(find.byKey(_placeholder)), findsNothing);
++  });
++
++  testWidgets('a sold-out item without a photo is dimmed', (tester) async {
++    await tester.pumpWidget(_wrap(const MenuImage(url: null, soldOut: true)));
++
++    expect(find.byKey(_placeholder), findsOneWidget);
++    expect(_dimmerAbove(find.byKey(_placeholder)), findsOneWidget);
++  });
++
++  testWidgets('a sold-out photo is dimmed', (tester) async {
++    await tester.pumpWidget(_wrap(const MenuImage(
++        url: 'http://h/images/menu/sold-out.jpg', soldOut: true)));
++
++    expect(_dimmerAbove(find.byType(Image)), findsOneWidget);
++
++    await tester.pumpAndSettle();
++  });
++}
+diff --git a/mobile/test/models_test.dart b/mobile/test/models_test.dart
+index ed7cf8a..92d61bb 100644
+--- a/mobile/test/models_test.dart
++++ b/mobile/test/models_test.dart
+@@ -16,20 +16,36 @@ void main() {
+     expect(item.isFood, isTrue);
+     expect(item.isSoldOut, isFalse);
+   });
+ 
+   test('MenuItem with zero stock is sold out', () {
+     final item = MenuItem.fromJson(
+         {'id': 9, 'name': 'Lumpia', 'category': 'food', 'price': 5000, 'stock': 0});
+     expect(item.isSoldOut, isTrue);
+   });
+ 
++  test('MenuItem.fromJson reads the photo URL the server sends', () {
++    final item = MenuItem.fromJson({
++      'id': 1, 'name': 'Nasi Goreng', 'category': 'food', 'price': 10000, 'stock': 15,
++      'image_url': 'http://h/images/menu/a.jpg',
++    });
++    expect(item.imageUrl, 'http://h/images/menu/a.jpg');
++  });
++
++  test('MenuItem.fromJson keeps a null image_url as null', () {
++    final item = MenuItem.fromJson({
++      'id': 9, 'name': 'Lumpia', 'category': 'food', 'price': 5000, 'stock': 3,
++      'image_url': null,
++    });
++    expect(item.imageUrl, isNull);
++  });
++
+   test('Transaction.fromJson reads a pending sale with no paid_at', () {
+     final tx = Transaction.fromJson({
+       'id': 8, 'status': 'pending', 'total': 23000, 'paid_at': null,
+       'items': [
+         {'menu_item_id': 1, 'name': 'Nasi Goreng', 'quantity': 2, 'price': 10000, 'subtotal': 20000},
+         {'menu_item_id': 13, 'name': 'Es Teh Manis', 'quantity': 1, 'price': 3000, 'subtotal': 3000},
+       ],
+     });
+     expect(tx.id, 8);
+     expect(tx.isPending, isTrue);
