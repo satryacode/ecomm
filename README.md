@@ -88,6 +88,8 @@ A healthy database lists an index with `Non_unique` 0 that covers `transaction_i
 
 A photo travels like this. The database stores only the file name (`menu_items.image`, null for no photo). The API turns it into a full address, `image_url`, using the host of the incoming request, so a tablet that reaches the server by the PC's LAN IP is given photo addresses on that same IP. The app uses the address it is given: it never builds one, and no menu photo is bundled with the app. When a photo cannot be loaded, the card shows the same placeholder and keeps working.
 
+Chrome also needs a CORS header on each photo, which `backend/server.php` adds under `artisan serve` (restart it if it was started before that file existed); another web server, such as Apache, would need to add the header itself.
+
 ## Flutter app setup (`mobile/`)
 
 The app is written in Flutter, Google's toolkit for building apps in the Dart language. You do not need to know Flutter beforehand: the folder map and the two traces below show where every piece lives. It runs on Chrome, an Android emulator, or a real tablet. Do the **Backend setup** first and leave `artisan serve` running, because the app has nothing to show without the API.

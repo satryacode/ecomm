@@ -36,7 +36,7 @@ class MenuItemSeeder extends Seeder
             ['Air Mineral', 'drink', 3000, 50, 'air-mineral.jpg'],
             ['Susu Kotak', 'drink', 6000, 24, null],
             ['Kopi Susu', 'drink', 8000, 18, 'kopi-susu.jpg'],
-            // New clones never see "Yakult" — that trademark name only ever
+            // A generic name, not a trademark. The old brand name only ever
             // existed in the real ecomm database, fixed by a one-off migration.
             ['Minuman Yogurt', 'drink', 4000, 30, 'minuman-yogurt.jpg'],
         ];
