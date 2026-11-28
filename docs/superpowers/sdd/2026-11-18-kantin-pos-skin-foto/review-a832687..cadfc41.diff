@@ -1,0 +1,720 @@
+cadfc41 feat(mobile): add the palette theme and photo-led menu card
+ mobile/lib/main.dart                    |   3 +-
+ mobile/lib/theme/app_theme.dart         |  92 +++++++++++++++++
+ mobile/lib/views/catalog_view.dart      |   3 +-
+ mobile/lib/views/widgets/menu_card.dart | 108 +++++++++++++------
+ mobile/test/app_theme_test.dart         |  67 ++++++++++++
+ mobile/test/menu_card_test.dart         | 177 ++++++++++++++++++++++++++++++--
+ mobile/test/menu_image_test.dart        |  20 +++-
+ 7 files changed, 422 insertions(+), 48 deletions(-)
+diff --git a/mobile/lib/main.dart b/mobile/lib/main.dart
+index 5e8a549..47704b9 100644
+--- a/mobile/lib/main.dart
++++ b/mobile/lib/main.dart
+@@ -1,14 +1,15 @@
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+ import 'services/api_service.dart';
++import 'theme/app_theme.dart';
+ import 'viewmodels/auth_view_model.dart';
+ import 'viewmodels/catalog_view_model.dart';
+ import 'views/catalog_view.dart';
+ import 'views/login_view.dart';
+ 
+ void main() {
+   runApp(
+     // The providers sit above MaterialApp so every screen, including routes
+     // pushed later, can reach them. ApiService is created once and shared.
+     MultiProvider(
+@@ -28,21 +29,21 @@ void main() {
+   );
+ }
+ 
+ class KantinApp extends StatelessWidget {
+   const KantinApp({super.key});
+ 
+   @override
+   Widget build(BuildContext context) {
+     return MaterialApp(
+       title: 'Kasir Kantin',
+-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
++      theme: buildAppTheme(),
+       debugShowCheckedModeBanner: false,
+       home: Consumer<AuthViewModel>(
+         builder: (context, auth, _) {
+           if (!auth.isLoggedIn) return const LoginView();
+           return const CatalogView();
+         },
+       ),
+     );
+   }
+ }
+diff --git a/mobile/lib/theme/app_theme.dart b/mobile/lib/theme/app_theme.dart
+new file mode 100644
+index 0000000..7185725
+--- /dev/null
++++ b/mobile/lib/theme/app_theme.dart
+@@ -0,0 +1,92 @@
++import 'package:material_ui/material_ui.dart';
++
++/// The palette. These are the only hex values in the app: every widget that
++/// needs a colour reads it from here.
++abstract final class AppColors {
++  static const Color accent = Color(0xFFC6F24E);
++
++  /// Text and icons drawn on top of [accent].
++  static const Color onAccent = Color(0xFF16200C);
++
++  static const Color sidebar = Color(0xFF0F1511);
++  static const Color page = Color(0xFFEEF1EC);
++  static const Color card = Color(0xFFFFFFFF);
++  static const Color text = Color(0xFF121712);
++  static const Color textSecondary = Color(0xFF6B7A66);
++  static const Color warning = Color(0xFFB8701C);
++
++  /// Sold out, errors and cancelling.
++  static const Color danger = Color(0xFFA4544F);
++}
++
++const double _cardRadius = 14;
++const double _controlRadius = 10;
++
++ThemeData buildAppTheme() {
++  // fromSeed fills in the roles the palette does not name.
++  final colors = ColorScheme.fromSeed(seedColor: AppColors.accent).copyWith(
++    primary: AppColors.accent,
++    onPrimary: AppColors.onAccent,
++    surface: AppColors.card,
++    onSurface: AppColors.text,
++    onSurfaceVariant: AppColors.textSecondary,
++    error: AppColors.danger,
++  );
++
++  final controlShape = RoundedRectangleBorder(
++    borderRadius: BorderRadius.circular(_controlRadius),
++  );
++
++  return ThemeData(
++    useMaterial3: true,
++    colorScheme: colors,
++    scaffoldBackgroundColor: AppColors.page,
++    cardTheme: CardThemeData(
++      color: AppColors.card,
++      // A soft, thin shadow.
++      elevation: 1,
++      shadowColor: AppColors.text.withValues(alpha: 0.4),
++      shape: RoundedRectangleBorder(
++        borderRadius: BorderRadius.circular(_cardRadius),
++      ),
++    ),
++    // The accent is a pale lime. It works as a fill but cannot be read as text
++    // on white, so everything that would be drawn in it by default uses the
++    // text colour instead.
++    filledButtonTheme: FilledButtonThemeData(
++      style: FilledButton.styleFrom(shape: controlShape),
++    ),
++    outlinedButtonTheme: OutlinedButtonThemeData(
++      style: OutlinedButton.styleFrom(
++        foregroundColor: AppColors.text,
++        shape: controlShape,
++      ),
++    ),
++    textButtonTheme: TextButtonThemeData(
++      style: TextButton.styleFrom(
++        foregroundColor: AppColors.text,
++        shape: controlShape,
++      ),
++    ),
++    segmentedButtonTheme: SegmentedButtonThemeData(
++      style: SegmentedButton.styleFrom(shape: controlShape),
++    ),
++    inputDecorationTheme: InputDecorationThemeData(
++      border: OutlineInputBorder(
++        borderRadius: BorderRadius.circular(_controlRadius),
++      ),
++      focusedBorder: OutlineInputBorder(
++        borderRadius: BorderRadius.circular(_controlRadius),
++        borderSide: const BorderSide(color: AppColors.text, width: 2),
++      ),
++      floatingLabelStyle: const TextStyle(color: AppColors.text),
++    ),
++    progressIndicatorTheme: const ProgressIndicatorThemeData(
++      color: AppColors.text,
++    ),
++    tabBarTheme: const TabBarThemeData(
++      labelColor: AppColors.text,
++      indicatorColor: AppColors.text,
++    ),
++  );
++}
+diff --git a/mobile/lib/views/catalog_view.dart b/mobile/lib/views/catalog_view.dart
+index 4dd96ae..ea8a54f 100644
+--- a/mobile/lib/views/catalog_view.dart
++++ b/mobile/lib/views/catalog_view.dart
+@@ -108,21 +108,22 @@ class _CatalogViewState extends State<CatalogView> {
+         _buildGrid(catalog, catalog.drinks),
+       ],
+     );
+   }
+ 
+   Widget _buildGrid(CatalogViewModel catalog, List<MenuItem> items) {
+     return GridView.builder(
+       padding: const EdgeInsets.all(12),
+       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+         maxCrossAxisExtent: 220,
+-        childAspectRatio: 0.95,
++        // Tall enough for a 4:3 photo with the text under it.
++        childAspectRatio: 175 / 236,
+         crossAxisSpacing: 12,
+         mainAxisSpacing: 12,
+       ),
+       itemCount: items.length,
+       itemBuilder: (context, index) {
+         final item = items[index];
+         return MenuCard(
+           item: item,
+           quantityInCart: catalog.quantityOf(item),
+           onTap: () => catalog.addToCart(item),
+diff --git a/mobile/lib/views/widgets/menu_card.dart b/mobile/lib/views/widgets/menu_card.dart
+index cbc5373..7b91b1c 100644
+--- a/mobile/lib/views/widgets/menu_card.dart
++++ b/mobile/lib/views/widgets/menu_card.dart
+@@ -1,85 +1,125 @@
+ import 'package:material_ui/material_ui.dart';
+ 
+ import '../../format.dart';
+ import '../../models/menu_item.dart';
++import '../../theme/app_theme.dart';
++import 'menu_image.dart';
+ 
+-/// One tile in the catalogue grid.
++/// An item with this much stock or less is marked as running low.
++const int lowStockThreshold = 5;
++
++/// One tile in the catalogue grid: the photo on top, then name, price and
++/// stock.
+ class MenuCard extends StatelessWidget {
+   const MenuCard({
+     super.key,
+     required this.item,
+     required this.quantityInCart,
+     required this.onTap,
+   });
+ 
+   final MenuItem item;
+   final int quantityInCart;
+ 
+   /// Called when the cashier taps the card. A sold-out card ignores it.
+   final VoidCallback? onTap;
+ 
+   @override
+   Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
+     final soldOut = item.isSoldOut;
+-    final textColor = soldOut ? Colors.grey : null;
++    final textColor = soldOut ? AppColors.textSecondary : AppColors.text;
+ 
+     return Card(
+-      color: soldOut ? Colors.grey.shade200 : null,
++      // The grid already spaces the cards apart.
++      margin: EdgeInsets.zero,
+       clipBehavior: Clip.antiAlias,
+       child: InkWell(
+         // A null onTap makes the InkWell inert.
+         onTap: soldOut ? null : onTap,
+-        child: Stack(
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
+           children: [
++            // Flexible: in a card too short for everything, the photo gives
++            // up height and the text underneath stays readable.
++            Flexible(
++              child: AspectRatio(
++                aspectRatio: 4 / 3,
++                child: Stack(
++                  fit: StackFit.expand,
++                  children: [
++                    MenuImage(url: item.imageUrl, soldOut: soldOut),
++                    if (quantityInCart > 0)
++                      Positioned(
++                        top: 8,
++                        right: 8,
++                        child: CircleAvatar(
++                          radius: 14,
++                          backgroundColor: AppColors.accent,
++                          foregroundColor: AppColors.onAccent,
++                          child: Text('$quantityInCart'),
++                        ),
++                      ),
++                  ],
++                ),
++              ),
++            ),
+             Padding(
+-              padding: const EdgeInsets.all(12),
++              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+               child: Column(
+                 crossAxisAlignment: CrossAxisAlignment.start,
+                 children: [
+-                  Icon(
+-                    item.isFood ? Icons.restaurant : Icons.local_drink,
+-                    size: 32,
+-                    color: textColor,
+-                  ),
+-                  const Spacer(),
+                   Text(
+                     item.name,
+                     maxLines: 2,
+                     overflow: TextOverflow.ellipsis,
+-                    style: Theme.of(context)
+-                        .textTheme
+-                        .titleMedium
+-                        ?.copyWith(color: textColor),
++                    style: textTheme.titleSmall?.copyWith(color: textColor),
+                   ),
+-                  const SizedBox(height: 4),
+                   Text(
+                     formatRupiah(item.price),
+-                    style: TextStyle(color: textColor),
+-                  ),
+-                  Text(
+-                    soldOut ? 'Habis' : 'Sisa ${item.stock}',
+-                    style: TextStyle(
+-                      color: soldOut ? Colors.red : Colors.black54,
+-                      fontWeight: soldOut ? FontWeight.bold : null,
++                    maxLines: 1,
++                    style: textTheme.titleMedium?.copyWith(
++                      color: textColor,
++                      fontWeight: FontWeight.bold,
+                     ),
+                   ),
++                  _StockLine(stock: item.stock),
+                 ],
+               ),
+             ),
+-            if (quantityInCart > 0)
+-              Positioned(
+-                top: 8,
+-                right: 8,
+-                child: CircleAvatar(
+-                  radius: 14,
+-                  backgroundColor: Theme.of(context).colorScheme.primary,
+-                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
+-                  child: Text('$quantityInCart'),
+-                ),
+-              ),
+           ],
+         ),
+       ),
+     );
+   }
+ }
++
++/// "Sisa 15", in the warning colour when running low, or a loud "Habis".
++class _StockLine extends StatelessWidget {
++  const _StockLine({required this.stock});
++
++  final int stock;
++
++  @override
++  Widget build(BuildContext context) {
++    final soldOut = stock == 0;
++    final low = stock <= lowStockThreshold;
++
++    return Text(
++      soldOut ? 'Habis' : 'Sisa $stock',
++      maxLines: 1,
++      style: Theme.of(context).textTheme.bodySmall?.copyWith(
++            color: soldOut
++                ? AppColors.danger
++                : low
++                    ? AppColors.warning
++                    : AppColors.textSecondary,
++            fontWeight: soldOut
++                ? FontWeight.bold
++                : low
++                    ? FontWeight.w600
++                    : null,
++          ),
++    );
++  }
++}
+diff --git a/mobile/test/app_theme_test.dart b/mobile/test/app_theme_test.dart
+new file mode 100644
+index 0000000..70cfcd5
+--- /dev/null
++++ b/mobile/test/app_theme_test.dart
+@@ -0,0 +1,67 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:material_ui/material_ui.dart';
++
++void main() {
++  test('the palette holds the approved values', () {
++    expect(AppColors.accent, const Color(0xFFC6F24E));
++    expect(AppColors.onAccent, const Color(0xFF16200C));
++    expect(AppColors.sidebar, const Color(0xFF0F1511));
++    expect(AppColors.page, const Color(0xFFEEF1EC));
++    expect(AppColors.card, const Color(0xFFFFFFFF));
++    expect(AppColors.text, const Color(0xFF121712));
++    expect(AppColors.textSecondary, const Color(0xFF6B7A66));
++    expect(AppColors.warning, const Color(0xFFB8701C));
++    expect(AppColors.danger, const Color(0xFFA4544F));
++  });
++
++  test('the theme is built from the palette', () {
++    final theme = buildAppTheme();
++
++    expect(theme.scaffoldBackgroundColor, AppColors.page);
++    expect(theme.colorScheme.primary, AppColors.accent);
++    expect(theme.colorScheme.onPrimary, AppColors.onAccent);
++    expect(theme.cardTheme.color, AppColors.card);
++  });
++
++  test('cards are rounded by 14 and controls by 10', () {
++    final theme = buildAppTheme();
++    RoundedRectangleBorder rounded(double radius) =>
++        RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
++
++    expect(theme.cardTheme.shape, rounded(14));
++    for (final style in [
++      theme.filledButtonTheme.style,
++      theme.outlinedButtonTheme.style,
++      theme.textButtonTheme.style,
++      theme.segmentedButtonTheme.style,
++    ]) {
++      expect(style?.shape?.resolve({}), rounded(10));
++    }
++  });
++
++  // The accent is a pale lime: readable as a fill, not as text on white.
++  test('text buttons and spinners are not drawn in the accent', () {
++    final theme = buildAppTheme();
++
++    expect(theme.textButtonTheme.style?.foregroundColor?.resolve({}),
++        AppColors.text);
++    expect(theme.outlinedButtonTheme.style?.foregroundColor?.resolve({}),
++        AppColors.text);
++    expect(theme.progressIndicatorTheme.color, AppColors.text);
++  });
++
++  // A fixed text colour must not make a disabled button look usable.
++  test('a disabled text or outlined button still looks disabled', () {
++    final theme = buildAppTheme();
++
++    for (final style in [
++      theme.outlinedButtonTheme.style,
++      theme.textButtonTheme.style,
++    ]) {
++      final disabled =
++          style?.foregroundColor?.resolve({WidgetState.disabled});
++      expect(disabled, isNot(AppColors.text));
++    }
++  });
++}
+diff --git a/mobile/test/menu_card_test.dart b/mobile/test/menu_card_test.dart
+index 36fd07b..c4fda18 100644
+--- a/mobile/test/menu_card_test.dart
++++ b/mobile/test/menu_card_test.dart
+@@ -1,47 +1,204 @@
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:kantin_pos/models/menu_item.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
+ import 'package:kantin_pos/views/widgets/menu_card.dart';
++import 'package:kantin_pos/views/widgets/menu_image.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+-Widget _wrap(Widget child) {
++/// One card at the size it gets at the 1280 reference width.
++Widget _wrap(Widget child, {double width = 175, double height = 236}) {
+   return MaterialApp(
++    theme: buildAppTheme(),
+     home: Scaffold(
+-      body: Center(child: SizedBox(width: 200, height: 200, child: child)),
++      body: Center(
++        child: SizedBox(width: width, height: height, child: child),
++      ),
+     ),
+   );
+ }
+ 
++MenuItem _item({
++  String name = 'Nasi Goreng',
++  int stock = 15,
++  String? imageUrl,
++}) {
++  return MenuItem(
++    id: 1,
++    name: name,
++    category: 'food',
++    price: 10000,
++    stock: stock,
++    imageUrl: imageUrl,
++  );
++}
++
++Color? _textColor(WidgetTester tester, String text) {
++  return tester.widget<Text>(find.text(text)).style?.color;
++}
++
+ void main() {
+   testWidgets('a card shows name, price and remaining stock', (tester) async {
+     var taps = 0;
+-    const item = MenuItem(
+-        id: 1, name: 'Nasi Goreng', category: 'food', price: 10000, stock: 15);
+ 
+-    await tester.pumpWidget(
+-        _wrap(MenuCard(item: item, quantityInCart: 0, onTap: () => taps++)));
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(), quantityInCart: 0, onTap: () => taps++)));
+ 
+     expect(find.text('Nasi Goreng'), findsOneWidget);
+     expect(find.text('Rp10.000'), findsOneWidget);
+     expect(find.text('Sisa 15'), findsOneWidget);
+ 
+     await tester.tap(find.byType(MenuCard));
+     expect(taps, 1);
+   });
+ 
++  testWidgets('the photo sits on top of the card at 4:3', (tester) async {
++    await tester.pumpWidget(
++        _wrap(MenuCard(item: _item(), quantityInCart: 0, onTap: () {})));
++
++    final photo = tester.getRect(find.byType(MenuImage));
++    final card = tester.getRect(find.byType(MenuCard));
++    expect(photo.topLeft, card.topLeft);
++    expect(photo.width, 175);
++    expect(photo.height, closeTo(175 * 3 / 4, 0.01));
++    expect(tester.getTopLeft(find.text('Nasi Goreng')).dy,
++        greaterThanOrEqualTo(photo.bottom));
++  });
++
++  testWidgets('the card hands the item photo URL to MenuImage',
++      (tester) async {
++    const url = 'http://h/images/menu/card.jpg';
++
++    await tester.pumpWidget(_wrap(MenuCard(
++        item: _item(imageUrl: url), quantityInCart: 0, onTap: () {})));
++
++    final photo = tester.widget<MenuImage>(find.byType(MenuImage));
++    expect(photo.url, url);
++    expect(photo.soldOut, isFalse);
++
++    // Let the (failing) test request finish before the test ends.
++    await tester.pumpAndSettle();
++  });
++
++  // Review Focus 1: a photo that cannot load must not disable the card.
++  testWidgets('a card whose photo fails to load stays tappable',
++      (tester) async {
++    var taps = 0;
++
++    await tester.pumpWidget(_wrap(MenuCard(
++        item: _item(imageUrl: 'http://h/images/menu/card-missing.jpg'),
++        quantityInCart: 0,
++        onTap: () => taps++)));
++    final before = tester.getSize(find.byType(MenuImage));
++
++    await tester.pumpAndSettle();
++
++    expect(find.byKey(const ValueKey('menu-image-placeholder')),
++        findsOneWidget);
++    expect(tester.getSize(find.byType(MenuImage)), before);
++    expect(tester.takeException(), isNull);
++
++    await tester.tap(find.byType(MenuImage));
++    expect(taps, 1);
++  });
++
++  testWidgets('an item in the cart wears its count on the photo',
++      (tester) async {
++    await tester.pumpWidget(
++        _wrap(MenuCard(item: _item(), quantityInCart: 3, onTap: () {})));
++
++    final badge = find.text('3');
++    expect(badge, findsOneWidget);
++
++    final photo = tester.getRect(find.byType(MenuImage));
++    final center = tester.getCenter(badge);
++    expect(photo.contains(center), isTrue);
++    expect(center.dx, greaterThan(photo.center.dx));
++    expect(center.dy, lessThan(photo.center.dy));
++
++    final avatar = tester.widget<CircleAvatar>(find.byType(CircleAvatar));
++    expect(avatar.backgroundColor, AppColors.accent);
++    expect(avatar.foregroundColor, AppColors.onAccent);
++  });
++
++  testWidgets('an item not in the cart has no badge', (tester) async {
++    await tester.pumpWidget(
++        _wrap(MenuCard(item: _item(), quantityInCart: 0, onTap: () {})));
++
++    expect(find.byType(CircleAvatar), findsNothing);
++  });
++
+   testWidgets('a sold-out card says Habis and does not fire onTap',
+       (tester) async {
+     var taps = 0;
+-    const item = MenuItem(
+-        id: 2, name: 'Es Jeruk', category: 'drink', price: 4000, stock: 0);
+ 
+     // A callback is passed on purpose: the card itself must stay inert.
+-    await tester.pumpWidget(
+-        _wrap(MenuCard(item: item, quantityInCart: 0, onTap: () => taps++)));
++    await tester.pumpWidget(_wrap(MenuCard(
++        item: _item(name: 'Es Jeruk', stock: 0),
++        quantityInCart: 0,
++        onTap: () => taps++)));
+ 
+     expect(find.text('Habis'), findsOneWidget);
+     expect(find.text('Sisa 0'), findsNothing);
+ 
+     await tester.tap(find.byType(MenuCard));
+     expect(taps, 0);
+   });
++
++  testWidgets('a sold-out card is loudly marked', (tester) async {
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(stock: 0), quantityInCart: 0, onTap: () {})));
++
++    final style = tester.widget<Text>(find.text('Habis')).style;
++    expect(style?.color, AppColors.danger);
++    expect(style?.fontWeight, FontWeight.bold);
++    expect(tester.widget<MenuImage>(find.byType(MenuImage)).soldOut, isTrue);
++  });
++
++  testWidgets('stock at the threshold is shown in the warning colour',
++      (tester) async {
++    expect(lowStockThreshold, 5);
++
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(stock: 5), quantityInCart: 0, onTap: () {})));
++
++    expect(_textColor(tester, 'Sisa 5'), AppColors.warning);
++  });
++
++  testWidgets('stock above the threshold is not a warning', (tester) async {
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(stock: 6), quantityInCart: 0, onTap: () {})));
++
++    expect(_textColor(tester, 'Sisa 6'), AppColors.textSecondary);
++  });
++
++  // Review Focus 2: a narrow column with a name that wraps.
++  testWidgets('a long name in a narrow card does not overflow',
++      (tester) async {
++    const name = 'Nasi Ayam Geprek Spesial Level Lima Pakai Telur';
++
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(name: name), quantityInCart: 12, onTap: () {}),
++        width: 149));
++
++    expect(tester.takeException(), isNull);
++    final text = tester.widget<Text>(find.text(name));
++    expect(text.maxLines, 2);
++    expect(text.overflow, TextOverflow.ellipsis);
++  });
++
++  testWidgets('a card too short for a 4:3 photo shrinks the photo, not the '
++      'text', (tester) async {
++    const name = 'Nasi Ayam Geprek Spesial Level Lima Pakai Telur';
++
++    await tester.pumpWidget(_wrap(
++        MenuCard(item: _item(name: name), quantityInCart: 0, onTap: () {}),
++        width: 149,
++        height: 157));
++
++    expect(tester.takeException(), isNull);
++    expect(tester.getSize(find.byType(MenuImage)).height, lessThan(149 * 3 / 4));
++    final card = tester.getRect(find.byType(MenuCard));
++    expect(tester.getRect(find.text('Sisa 15')).bottom,
++        lessThanOrEqualTo(card.bottom));
++  });
+ }
+diff --git a/mobile/test/menu_image_test.dart b/mobile/test/menu_image_test.dart
+index 5de5b7d..5bba3a3 100644
+--- a/mobile/test/menu_image_test.dart
++++ b/mobile/test/menu_image_test.dart
+@@ -1,21 +1,29 @@
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:kantin_pos/views/widgets/menu_image.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+ const _placeholder = ValueKey('menu-image-placeholder');
+ 
+-/// The photo area of a catalogue card at the 1280 reference width.
++/// The photo area of a catalogue card at the 1280 reference width. The Align
++/// loosens the constraints, so MenuImage only has this size if it fills the
++/// space itself.
+ Widget _wrap(Widget child) {
+   return MaterialApp(
+     home: Scaffold(
+-      body: Center(child: SizedBox(width: 175, height: 131, child: child)),
++      body: Center(
++        child: SizedBox(
++          width: 175,
++          height: 131,
++          child: Align(child: child),
++        ),
++      ),
+     ),
+   );
+ }
+ 
+ /// True when something above the picture (inside MenuImage) fades or filters it.
+ Finder _dimmerAbove(Finder picture) {
+   return find.descendant(
+     of: find.byType(MenuImage),
+     matching: find.ancestor(
+       of: picture,
+@@ -25,20 +33,21 @@ Finder _dimmerAbove(Finder picture) {
+   );
+ }
+ 
+ void main() {
+   testWidgets('an item without a photo shows the placeholder', (tester) async {
+     await tester.pumpWidget(_wrap(const MenuImage(url: null, soldOut: false)));
+ 
+     expect(find.byKey(_placeholder), findsOneWidget);
+     expect(find.byIcon(Icons.restaurant_menu), findsOneWidget);
+     expect(find.byType(Image), findsNothing);
++    expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
+     expect(tester.getSize(find.byKey(_placeholder)), const Size(175, 131));
+   });
+ 
+   testWidgets('a photo URL is loaded over the network, covering the area',
+       (tester) async {
+     const url = 'http://h/images/menu/a.jpg';
+ 
+     await tester.pumpWidget(_wrap(const MenuImage(url: url, soldOut: false)));
+ 
+     final image = tester.widget<Image>(find.byType(Image));
+@@ -51,20 +60,27 @@ void main() {
+     await tester.pumpAndSettle();
+   });
+ 
+   testWidgets('a photo that fails to load keeps its size and shows the '
+       'placeholder', (tester) async {
+     // flutter_test's HTTP client answers every request with 400.
+     await tester.pumpWidget(_wrap(const MenuImage(
+         url: 'http://h/images/menu/missing.jpg', soldOut: false)));
+     expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
+ 
++    // Before the first frame a plain box holds the whole area.
++    final loadingBox = find.descendant(
++        of: find.byType(Image), matching: find.byType(ColoredBox));
++    expect(find.byKey(_placeholder), findsNothing);
++    expect(loadingBox, findsOneWidget);
++    expect(tester.getSize(loadingBox), const Size(175, 131));
++
+     await tester.pumpAndSettle();
+ 
+     expect(find.byKey(_placeholder), findsOneWidget);
+     expect(tester.getSize(find.byType(MenuImage)), const Size(175, 131));
+     expect(tester.getSize(find.byKey(_placeholder)), const Size(175, 131));
+     expect(tester.takeException(), isNull);
+   });
+ 
+   testWidgets('an item in stock is not dimmed', (tester) async {
+     await tester.pumpWidget(_wrap(const MenuImage(url: null, soldOut: false)));

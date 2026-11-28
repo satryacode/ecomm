@@ -36,3 +36,14 @@ Task 4: stopped by owner before completion (handed off to another laptop) - no c
 Env (this laptop, 2026-11-28): Laragon PHP C:/laragon/bin/php/php-8.3.37-Win32-vs16-x64/php.exe, mysqldump in C:/laragon/bin/mysql/mysql-8.4.3-winx64/bin, Flutter C:/src/flutter/bin/flutter. superpowers skill not installed: SDD run by hand. Baseline at d051070: backend 81 pass, flutter 72 pass, analyze clean. ecomm here is a fresh local db (migrate:fresh --seed run once at setup, before task.md was read).
 Task 4: complete (commits d051070..e1016e9, review APPROVED)
 Task 4: minor (deferred): menu_image_test cannot catch loss of SizedBox.expand (tight constraints in _wrap; add Align and assert first-pump size); loading frameBuilder box untested
+Note: superpowers 7.0.2 became available during Task 5; following it from here. Workspace stays in docs/ (OUTFILE override per task.md). C: drive nearly full: flutter runs use TEMP=D:\Projects\ecomm\.scratch\tmp.
+Task 5: review of cadfc41 CHANGES_NEEDED (Important: lime cursor/selection; weaker sold-out marking). Fix round 1 dispatched.
+Task 5: minor (deferred): ink splash/hover hidden under opaque photo (menu_card.dart:37-65)
+Task 5: minor (deferred, Task 7): photo drops below 4:3 in narrow cards; worst ~143px at window ~1151px; use childAspectRatio <= 0.70 or computed extent
+Task 5: minor (deferred, Task 9): login_view.dart local border: OutlineInputBorder() makes corners change on focus; delete it
+Task 5: minor (deferred, Task 8): ListTile(selected:true) draws text in accent; override selectedColor
+Task 5: minor (deferred): card overflows at text scale 2.5x; input radius/focused border untested; short-card test does not assert full width; tabBarTheme dead after Task 7; Task 11 countdown bar must set accent explicitly
+Task 5: fix round 1/5 (2 addressed, 0 open; commits cadfc41..1366514)
+Ruling: tenth colour AppColors.soldOutCard accepted though not in spec §7.3 table — spec §7.2/§4.1 require sold-out to stay loud — if wrong, one constant to remove
+Task 5: complete (commits a832687..1366514, review clean)
+Task 5: minor (deferred): sold-out name/price contrast ~3.9:1 on tint; tint lightness nearly equals page background
