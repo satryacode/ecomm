@@ -1,0 +1,952 @@
+37ab72c feat(mobile): landscape payment page and restyled login
+ mobile/lib/views/login_view.dart   | 115 ++++++++-------
+ mobile/lib/views/payment_view.dart | 292 +++++++++++++++++++++++++++++--------
+ mobile/test/login_view_test.dart   | 109 ++++++++++++++
+ mobile/test/payment_view_test.dart | 186 ++++++++++++++++++++++-
+ 4 files changed, 585 insertions(+), 117 deletions(-)
+diff --git a/mobile/lib/views/login_view.dart b/mobile/lib/views/login_view.dart
+index 467a68e..5586906 100644
+--- a/mobile/lib/views/login_view.dart
++++ b/mobile/lib/views/login_view.dart
+@@ -1,13 +1,14 @@
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
++import '../theme/app_theme.dart';
+ import '../viewmodels/auth_view_model.dart';
+ 
+ class LoginView extends StatefulWidget {
+   const LoginView({super.key});
+ 
+   @override
+   State<LoginView> createState() => _LoginViewState();
+ }
+ 
+ class _LoginViewState extends State<LoginView> {
+@@ -25,79 +26,85 @@ class _LoginViewState extends State<LoginView> {
+     context
+         .read<AuthViewModel>()
+         .login(_usernameController.text, _passwordController.text);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final auth = context.watch<AuthViewModel>();
+ 
+     return Scaffold(
+-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
++      backgroundColor: AppColors.page,
+       body: Center(
+-        child: ConstrainedBox(
+-          constraints: const BoxConstraints(maxWidth: 420),
+-          child: Card(
+-            margin: const EdgeInsets.all(24),
+-            child: Padding(
+-              padding: const EdgeInsets.all(32),
+-              child: Column(
+-                mainAxisSize: MainAxisSize.min,
+-                crossAxisAlignment: CrossAxisAlignment.stretch,
+-                children: [
+-                  Text(
+-                    'Kasir Kantin',
+-                    textAlign: TextAlign.center,
+-                    style: Theme.of(context).textTheme.headlineMedium,
+-                  ),
+-                  const SizedBox(height: 24),
+-                  TextField(
+-                    controller: _usernameController,
+-                    decoration: const InputDecoration(
+-                      labelText: 'Username',
+-                      border: OutlineInputBorder(),
++        // The on-screen keyboard of a landscape tablet can leave less height
++        // than the card needs.
++        child: SingleChildScrollView(
++          child: ConstrainedBox(
++            constraints: const BoxConstraints(maxWidth: 420),
++            child: Card(
++              color: AppColors.card,
++              margin: const EdgeInsets.all(24),
++              child: Padding(
++                padding: const EdgeInsets.all(32),
++                child: Column(
++                  mainAxisSize: MainAxisSize.min,
++                  crossAxisAlignment: CrossAxisAlignment.stretch,
++                  children: [
++                    Text(
++                      'Kasir Kantin',
++                      textAlign: TextAlign.center,
++                      style: Theme.of(context).textTheme.headlineMedium
++                          ?.copyWith(fontWeight: FontWeight.bold),
+                     ),
+-                  ),
+-                  const SizedBox(height: 16),
+-                  TextField(
+-                    controller: _passwordController,
+-                    obscureText: true,
+-                    decoration: const InputDecoration(
+-                      labelText: 'Password',
+-                      border: OutlineInputBorder(),
++                    const SizedBox(height: 24),
++                    TextField(
++                      controller: _usernameController,
++                      decoration: const InputDecoration(labelText: 'Username'),
+                     ),
+-                    onSubmitted: (_) => _submit(),
+-                  ),
+-                  const SizedBox(height: 24),
+-                  FilledButton(
+-                    onPressed: auth.isLoading ? null : _submit,
+-                    child: auth.isLoading
+-                        ? const SizedBox(
+-                            height: 20,
+-                            width: 20,
+-                            child: CircularProgressIndicator(strokeWidth: 2),
+-                          )
+-                        : const Text('Masuk'),
+-                  ),
+-                  if (auth.errorMessage != null) ...[
+                     const SizedBox(height: 16),
+-                    Text(
+-                      auth.errorMessage!,
++                    TextField(
++                      controller: _passwordController,
++                      obscureText: true,
++                      decoration: const InputDecoration(labelText: 'Password'),
++                      onSubmitted: (_) => _submit(),
++                    ),
++                    const SizedBox(height: 24),
++                    FilledButton(
++                      style: FilledButton.styleFrom(
++                        minimumSize: const Size.fromHeight(48),
++                      ),
++                      onPressed: auth.isLoading ? null : _submit,
++                      child: auth.isLoading
++                          ? const SizedBox(
++                              height: 20,
++                              width: 20,
++                              child: CircularProgressIndicator(strokeWidth: 2),
++                            )
++                          : const Text('Masuk'),
++                    ),
++                    if (auth.errorMessage != null) ...[
++                      const SizedBox(height: 16),
++                      Text(
++                        auth.errorMessage!,
++                        textAlign: TextAlign.center,
++                        style: const TextStyle(color: AppColors.danger),
++                      ),
++                    ],
++                    const SizedBox(height: 24),
++                    const Text(
++                      'Contoh: kasir / kasir123',
+                       textAlign: TextAlign.center,
+-                      style: const TextStyle(color: Colors.red),
++                      style: TextStyle(
++                        color: AppColors.textSecondary,
++                        fontSize: 12,
++                      ),
+                     ),
+                   ],
+-                  const SizedBox(height: 24),
+-                  const Text(
+-                    'Contoh: kasir / kasir123',
+-                    textAlign: TextAlign.center,
+-                    style: TextStyle(color: Colors.grey, fontSize: 12),
+-                  ),
+-                ],
++                ),
+               ),
+             ),
+           ),
+         ),
+       ),
+     );
+   }
+ }
+diff --git a/mobile/lib/views/payment_view.dart b/mobile/lib/views/payment_view.dart
+index 65737c0..3c2bc5c 100644
+--- a/mobile/lib/views/payment_view.dart
++++ b/mobile/lib/views/payment_view.dart
+@@ -1,33 +1,64 @@
++import 'dart:math';
++
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+ import '../format.dart';
+ import '../models/transaction.dart';
++import '../models/transaction_item.dart';
+ import '../services/api_service.dart';
++import '../theme/app_theme.dart';
+ import '../viewmodels/auth_view_model.dart';
+ import '../viewmodels/catalog_view_model.dart';
+ import '../viewmodels/payment_view_model.dart';
++import 'widgets/app_shell.dart';
+ 
+ /// Shows the QR for one pending sale. Selesai and Batal are the only ways out.
+ class PaymentView extends StatefulWidget {
+   const PaymentView({super.key, required this.transaction});
+ 
+   final Transaction transaction;
+ 
+   @override
+   State<PaymentView> createState() => _PaymentViewState();
+ }
+ 
+ /// Which of the three buttons was pressed, so only that one shows a spinner.
+ enum _Pressed { selesai, ubahPesanan, batal }
+ 
++const double _pagePadding = 24;
++const double _columnGap = 32;
++
++/// The width of the order and its buttons.
++const double _actionsWidth = 416;
++
++const double _qrPadding = 16;
++const double _smallestQr = 280;
++const double _largestQr = 520;
++
++/// The height taken by the page padding and by what surrounds the QR.
++const double _aroundQr = 180;
++
++/// The QR's side in the two-column layout: as large as the left column holds
++/// without making the page scroll, between [_smallestQr] and [_largestQr].
++double _wideQrSize(BoxConstraints body) {
++  final width =
++      body.maxWidth -
++      2 * _pagePadding -
++      _columnGap -
++      _actionsWidth -
++      2 * _qrPadding;
++  final height = body.maxHeight - _aroundQr;
++  return min(width, height).clamp(_smallestQr, _largestQr);
++}
++
+ class _PaymentViewState extends State<PaymentView> {
+   _Pressed? _pressed;
+ 
+   @override
+   Widget build(BuildContext context) {
+     return ChangeNotifierProvider(
+       create: (context) =>
+           PaymentViewModel(context.read<ApiService>(), widget.transaction),
+       // canPop false: no back gesture may abandon a sale the server holds as pending.
+       child: PopScope(
+@@ -38,90 +69,132 @@ class _PaymentViewState extends State<PaymentView> {
+             automaticallyImplyLeading: false,
+           ),
+           body: Consumer<PaymentViewModel>(
+             builder: (context, payment, _) => _buildBody(context, payment),
+           ),
+         ),
+       ),
+     );
+   }
+ 
++  /// The QR on the left, facing the student; the order and its buttons on the
++  /// right, for the cashier. Narrower than [minimumShellWidth] the two stack.
++  /// There is no too-narrow message here: these buttons are the only way off
++  /// the screen, so they are always built.
+   Widget _buildBody(BuildContext context, PaymentViewModel payment) {
++    return LayoutBuilder(
++      builder: (context, body) {
++        final actions = _buildActions(context, payment);
++
++        return Center(
++          // Scrollable so a short window cannot clip the buttons. Center gives
++          // the scroll view loose constraints, so it stays centred when there
++          // is room and only scrolls when there is not.
++          child: SingleChildScrollView(
++            padding: const EdgeInsets.all(_pagePadding),
++            child: body.maxWidth >= minimumShellWidth
++                ? Row(
++                    children: [
++                      Expanded(child: _QrCode(size: _wideQrSize(body))),
++                      const SizedBox(width: _columnGap),
++                      SizedBox(width: _actionsWidth, child: actions),
++                    ],
++                  )
++                : Column(
++                    children: [
++                      const _QrCode(size: _smallestQr),
++                      const SizedBox(height: _columnGap),
++                      ConstrainedBox(
++                        constraints: const BoxConstraints(
++                          maxWidth: _actionsWidth,
++                        ),
++                        child: actions,
++                      ),
++                    ],
++                  ),
++          ),
++        );
++      },
++    );
++  }
++
++  /// What is being paid, then the three buttons.
++  Widget _buildActions(BuildContext context, PaymentViewModel payment) {
+     final textTheme = Theme.of(context).textTheme;
+     final busy = payment.isSubmitting;
+-
+-    return Center(
+-      // Scrollable so a short window cannot clip the buttons. Center gives the
+-      // scroll view loose constraints, so it still sizes to the content and
+-      // stays centred when there is room, and only scrolls when there is not.
+-      // Without this the third button pushed the column 4 pixels past the
+-      // bottom on a 600px-tall screen - and a cashier cannot tap what is off
+-      // the edge.
+-      child: SingleChildScrollView(
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Text(
+-              formatRupiah(payment.transaction.total),
+-              style: textTheme.displayLarge,
++    final sale = payment.transaction;
++
++    return Column(
++      mainAxisSize: MainAxisSize.min,
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        // A very large total shrinks rather than breaking in two.
++        FittedBox(
++          fit: BoxFit.scaleDown,
++          child: Text(
++            formatRupiah(sale.total),
++            style: textTheme.displayLarge?.copyWith(
++              fontWeight: FontWeight.bold,
+             ),
+-            const SizedBox(height: 8),
+-            Text('Minta siswa scan QR berikut', style: textTheme.titleMedium),
+-            const SizedBox(height: 16),
+-            Image.asset('assets/qr_dummy.png', width: 280),
+-            const SizedBox(height: 8),
+-            Text(
+-              'QR contoh — nominal tidak ikut di dalam QR.',
+-              style: textTheme.bodySmall?.copyWith(color: Colors.grey),
++          ),
++        ),
++        const SizedBox(height: 16),
++        _OrderSummary(items: sale.items),
++        const SizedBox(height: 24),
++        // Selesai is the only filled button and sits on its own row above the
++        // other two. Three identical-looking buttons side by side on the
++        // screen where money changes hands is how a cashier taps "Selesai"
++        // when they meant "Batal".
++        FilledButton(
++          style: FilledButton.styleFrom(
++            backgroundColor: AppColors.accent,
++            foregroundColor: AppColors.onAccent,
++            minimumSize: const Size.fromHeight(64),
++            textStyle: textTheme.titleLarge?.copyWith(
++              fontWeight: FontWeight.bold,
+             ),
+-            const SizedBox(height: 24),
+-            // Selesai is the only filled button and sits on its own row above
+-            // the other two. Three identical-looking buttons side by side on
+-            // the screen where money changes hands is how a cashier taps
+-            // "Selesai" when they meant "Batal".
+-            SizedBox(
+-              width: 416,
+-              child: FilledButton(
+-                onPressed: busy ? null : () => _complete(context),
+-                child: busy && _pressed == _Pressed.selesai
++          ),
++          onPressed: busy ? null : () => _complete(context),
++          child: busy && _pressed == _Pressed.selesai
++              ? const _Spinner()
++              : const Text('Selesai'),
++        ),
++        const SizedBox(height: 12),
++        Row(
++          children: [
++            Expanded(
++              child: OutlinedButton(
++                style: OutlinedButton.styleFrom(
++                  minimumSize: const Size.fromHeight(48),
++                ),
++                onPressed: busy ? null : () => _changeOrder(context),
++                child: busy && _pressed == _Pressed.ubahPesanan
+                     ? const _Spinner()
+-                    : const Text('Selesai'),
++                    : const Text('Ubah pesanan'),
+               ),
+             ),
+-            const SizedBox(height: 12),
+-            Row(
+-              mainAxisSize: MainAxisSize.min,
+-              children: [
+-                SizedBox(
+-                  width: 200,
+-                  child: OutlinedButton(
+-                    onPressed: busy ? null : () => _changeOrder(context),
+-                    child: busy && _pressed == _Pressed.ubahPesanan
+-                        ? const _Spinner()
+-                        : const Text('Ubah pesanan'),
+-                  ),
+-                ),
+-                const SizedBox(width: 16),
+-                SizedBox(
+-                  width: 200,
+-                  child: OutlinedButton(
+-                    onPressed: busy ? null : () => _cancel(context),
+-                    child: busy && _pressed == _Pressed.batal
+-                        ? const _Spinner()
+-                        : const Text('Batal'),
+-                  ),
++            const SizedBox(width: 16),
++            Expanded(
++              child: OutlinedButton(
++                style: OutlinedButton.styleFrom(
++                  foregroundColor: AppColors.danger,
++                  minimumSize: const Size.fromHeight(48),
+                 ),
+-              ],
++                onPressed: busy ? null : () => _cancel(context),
++                child: busy && _pressed == _Pressed.batal
++                    ? const _Spinner()
++                    : const Text('Batal'),
++              ),
+             ),
+           ],
+         ),
+-      ),
++      ],
+     );
+   }
+ 
+   Future<void> _complete(BuildContext context) async {
+     final payment = context.read<PaymentViewModel>();
+     final catalog = context.read<CatalogViewModel>();
+     final auth = context.read<AuthViewModel>();
+     final navigator = Navigator.of(context);
+     final messenger = ScaffoldMessenger.of(context);
+ 
+@@ -324,20 +397,123 @@ class _PaymentViewState extends State<PaymentView> {
+     NavigatorState navigator,
+     ScaffoldMessengerState messenger,
+     String message,
+   ) {
+     navigator.popUntil((route) => route.isFirst);
+     auth.endSession();
+     messenger.showSnackBar(SnackBar(content: Text(message)));
+   }
+ }
+ 
++/// The picture the student scans, with what to tell them.
++class _QrCode extends StatelessWidget {
++  const _QrCode({required this.size});
++
++  final double size;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++
++    return Column(
++      mainAxisSize: MainAxisSize.min,
++      children: [
++        Text(
++          'Minta siswa scan QR berikut',
++          textAlign: TextAlign.center,
++          style: textTheme.titleMedium,
++        ),
++        const SizedBox(height: 16),
++        Card(
++          color: AppColors.card,
++          margin: EdgeInsets.zero,
++          child: Padding(
++            padding: const EdgeInsets.all(_qrPadding),
++            child: Image.asset(
++              'assets/qr_dummy.png',
++              width: size,
++              height: size,
++              // Without a fit the picture is never drawn above its own size.
++              fit: BoxFit.contain,
++            ),
++          ),
++        ),
++        const SizedBox(height: 12),
++        Text(
++          'QR contoh — nominal tidak ikut di dalam QR.',
++          textAlign: TextAlign.center,
++          style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
++        ),
++      ],
++    );
++  }
++}
++
++/// The lines of the sale. A long order scrolls inside this box, so it never
++/// pushes the buttons down the page.
++class _OrderSummary extends StatelessWidget {
++  const _OrderSummary({required this.items});
++
++  final List<TransactionItem> items;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++
++    return Card(
++      color: AppColors.card,
++      margin: EdgeInsets.zero,
++      child: ConstrainedBox(
++        constraints: const BoxConstraints(maxHeight: 176),
++        child: ListView.builder(
++          // The page around it scrolls too; this list keeps its own position.
++          primary: false,
++          shrinkWrap: true,
++          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
++          itemCount: items.length,
++          itemBuilder: (context, index) {
++            final item = items[index];
++            return Padding(
++              padding: const EdgeInsets.symmetric(vertical: 6),
++              child: Row(
++                children: [
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(
++                          item.name,
++                          maxLines: 2,
++                          overflow: TextOverflow.ellipsis,
++                          style: textTheme.titleSmall,
++                        ),
++                        Text(
++                          '${item.quantity} × ${formatRupiah(item.price)}',
++                          style: textTheme.bodySmall?.copyWith(
++                            color: AppColors.textSecondary,
++                          ),
++                        ),
++                      ],
++                    ),
++                  ),
++                  const SizedBox(width: 12),
++                  Text(formatRupiah(item.subtotal)),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
++
+ class _Spinner extends StatelessWidget {
+   const _Spinner();
+ 
+   @override
+   Widget build(BuildContext context) {
+     return const SizedBox(
+       height: 20,
+       width: 20,
+       child: CircularProgressIndicator(strokeWidth: 2),
+     );
+diff --git a/mobile/test/login_view_test.dart b/mobile/test/login_view_test.dart
+new file mode 100644
+index 0000000..3b37595
+--- /dev/null
++++ b/mobile/test/login_view_test.dart
+@@ -0,0 +1,109 @@
++import 'dart:convert';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:kantin_pos/services/api_service.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:kantin_pos/viewmodels/auth_view_model.dart';
++import 'package:kantin_pos/views/login_view.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++const _wrongPassword = 'Username atau password salah.';
++
++/// A server that refuses every login.
++ApiService _refusingApi() {
++  return ApiService(client: MockClient((request) async {
++    return http.Response(
++      jsonEncode({
++        'message': _wrongPassword,
++        'errors': {
++          'username': [_wrongPassword],
++        },
++      }),
++      422,
++      headers: {'content-type': 'application/json'},
++    );
++  }));
++}
++
++/// The login screen under the app's own theme, on a [size] window.
++Future<void> _openLogin(
++  WidgetTester tester, {
++  Size size = const Size(1280, 800),
++}) async {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = size;
++  addTearDown(tester.view.reset);
++
++  await tester.pumpWidget(
++    ChangeNotifierProvider(
++      create: (_) => AuthViewModel(_refusingApi()),
++      child: MaterialApp(theme: buildAppTheme(), home: const LoginView()),
++    ),
++  );
++}
++
++void main() {
++  testWidgets('shows the brand, two fields and Masuk', (tester) async {
++    await _openLogin(tester);
++
++    expect(find.text('Kasir Kantin'), findsOneWidget);
++    expect(find.byType(TextField), findsNWidgets(2));
++    expect(find.widgetWithText(TextField, 'Username'), findsOneWidget);
++    expect(find.widgetWithText(TextField, 'Password'), findsOneWidget);
++    expect(find.widgetWithText(FilledButton, 'Masuk'), findsOneWidget);
++    expect(find.text('Contoh: kasir / kasir123'), findsOneWidget);
++  });
++
++  testWidgets('is one white card in the middle of the page colour',
++      (tester) async {
++    await _openLogin(tester);
++
++    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
++    expect(scaffold.backgroundColor, AppColors.page);
++    expect(find.byType(Card), findsOneWidget);
++    expect(tester.widget<Card>(find.byType(Card)).color, AppColors.card);
++    expect(tester.getCenter(find.byType(Card)), const Offset(640, 400));
++  });
++
++  testWidgets('the fields keep their themed corners with and without focus',
++      (tester) async {
++    await _openLogin(tester);
++
++    final decorators = tester
++        .widgetList<InputDecorator>(find.byType(InputDecorator))
++        .toList();
++    expect(decorators, hasLength(2));
++    for (final decorator in decorators) {
++      final resting = decorator.decoration.border! as OutlineInputBorder;
++      final focused =
++          decorator.decoration.focusedBorder! as OutlineInputBorder;
++      expect(resting.borderRadius, focused.borderRadius);
++    }
++  });
++
++  testWidgets('an error message is drawn in the danger colour',
++      (tester) async {
++    await _openLogin(tester);
++
++    await tester.tap(find.text('Masuk'));
++    await tester.pumpAndSettle();
++
++    final error = tester.widget<Text>(find.text(_wrongPassword));
++    expect(error.style?.color, AppColors.danger);
++  });
++
++  // The on-screen keyboard takes about half of a landscape tablet.
++  testWidgets('a short window scrolls instead of overflowing', (tester) async {
++    await _openLogin(tester, size: const Size(1024, 320));
++    await tester.tap(find.text('Masuk'));
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    await tester.ensureVisible(find.text('Masuk'));
++    await tester.pumpAndSettle();
++    expect(find.text('Masuk').hitTestable(), findsOneWidget);
++  });
++}
+diff --git a/mobile/test/payment_view_test.dart b/mobile/test/payment_view_test.dart
+index 1d3d573..b71bf2f 100644
+--- a/mobile/test/payment_view_test.dart
++++ b/mobile/test/payment_view_test.dart
+@@ -1,16 +1,18 @@
+ import 'dart:convert';
+ 
++import 'package:flutter/rendering.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:http/testing.dart';
+ import 'package:kantin_pos/services/api_service.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
+ import 'package:kantin_pos/viewmodels/auth_view_model.dart';
+ import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
+ import 'package:kantin_pos/views/home_view.dart';
+ import 'package:kantin_pos/views/login_view.dart';
+ import 'package:kantin_pos/views/payment_view.dart';
+ import 'package:kantin_pos/views/widgets/menu_card.dart';
+ import 'package:kantin_pos/views/widgets/order_panel.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:provider/provider.dart';
+ 
+@@ -83,26 +85,56 @@ final _unauthenticatedJson = jsonEncode({'message': 'Unauthenticated.'});
+ final _pendingJson = jsonEncode({
+   'data': {
+     'id': 8,
+     'status': 'pending',
+     'total': 23000,
+     'paid_at': null,
+     'items': [],
+   },
+ });
+ 
+-/// Bayar always creates the sale; [answer] decides everything else.
+-ApiService _api(http.Response Function(String path) answer) {
++/// A pending sale with [count] different lines, for the order summary.
++String _pendingWithLinesJson(int count) {
++  return jsonEncode({
++    'data': {
++      'id': 8,
++      'status': 'pending',
++      'total': count * 2000,
++      'paid_at': null,
++      'items': [
++        for (var i = 1; i <= count; i++)
++          {
++            'menu_item_id': i,
++            'name': 'Menu $i',
++            'quantity': 2,
++            'price': 1000,
++            'subtotal': 2000,
++          },
++      ],
++    },
++  });
++}
++
++/// Bayar always creates the sale, answering [pendingJson]; [answer] decides
++/// everything else.
++ApiService _api(
++  http.Response Function(String path) answer, {
++  String? pendingJson,
++}) {
+   return ApiService(client: MockClient((request) async {
+     final path = request.url.path;
+     if (request.method == 'POST' && path.endsWith('/transactions')) {
+-      return http.Response(_pendingJson, 201, headers: _jsonHeaders);
++      return http.Response(
++        pendingJson ?? _pendingJson,
++        201,
++        headers: _jsonHeaders,
++      );
+     }
+     return answer(path);
+   }));
+ }
+ 
+ /// main.dart's provider tree and its login/order screen home swap, so a test
+ /// can see the app fall back to the login screen.
+ Widget _app(ApiService api, AuthViewModel auth, CatalogViewModel catalog) {
+   return MultiProvider(
+     providers: [
+@@ -121,25 +153,26 @@ Widget _app(ApiService api, AuthViewModel auth, CatalogViewModel catalog) {
+ 
+ /// Logs in, taps Nasi Goreng [quantity] times and presses the order panel's
+ /// Bayar, the way the cashier gets to the payment screen. The order screen
+ /// stays underneath: that is what "Ubah pesanan" pops back to.
+ Future<void> _openPayment(
+   WidgetTester tester,
+   ApiService api,
+   AuthViewModel auth,
+   CatalogViewModel catalog, {
+   int quantity = 1,
+-}) async {
+   // Wide enough for the three columns, and only 600 tall so the payment
+   // screen's three buttons are still exercised on a short window.
++  Size size = const Size(1280, 600),
++}) async {
+   tester.view.devicePixelRatio = 1;
+-  tester.view.physicalSize = const Size(1280, 600);
++  tester.view.physicalSize = size;
+   addTearDown(tester.view.reset);
+ 
+   await auth.login('kasir', 'kasir123');
+   await tester.pumpWidget(_app(api, auth, catalog));
+   await tester.pumpAndSettle();
+ 
+   for (var i = 0; i < quantity; i++) {
+     await tester.tap(find.widgetWithText(MenuCard, 'Nasi Goreng'));
+     await tester.pumpAndSettle();
+   }
+@@ -147,20 +180,50 @@ Future<void> _openPayment(
+ 
+   await tester.tap(_inPanel(find.text('Bayar')));
+   await tester.pumpAndSettle();
+   expect(find.byType(PaymentView), findsOneWidget);
+ }
+ 
+ Finder _inPanel(Finder finder) {
+   return find.descendant(of: find.byType(OrderPanel), matching: finder);
+ }
+ 
++/// Opens the payment screen for a sale of [lines] lines on a [size] window.
++Future<void> _openLayout(
++  WidgetTester tester, {
++  required Size size,
++  int lines = 2,
++}) async {
++  final api = _api((path) {
++    if (path.endsWith('/login')) {
++      return http.Response(_loginJson, 200, headers: _jsonHeaders);
++    }
++    if (path.endsWith('/menu-items')) {
++      return http.Response(_menuJson, 200, headers: _jsonHeaders);
++    }
++    return http.Response('{}', 500, headers: _jsonHeaders);
++  }, pendingJson: _pendingWithLinesJson(lines));
++
++  await _openPayment(
++    tester,
++    api,
++    AuthViewModel(api),
++    CatalogViewModel(api),
++    size: size,
++  );
++}
++
++final _qr = find.byType(Image);
++final _selesai = find.widgetWithText(FilledButton, 'Selesai');
++final _ubah = find.widgetWithText(OutlinedButton, 'Ubah pesanan');
++final _batal = find.widgetWithText(OutlinedButton, 'Batal');
++
+ void main() {
+   testWidgets('Ubah pesanan returns to the order with its lines still in it',
+       (tester) async {
+     final api = _api((path) {
+       if (path.endsWith('/login')) {
+         return http.Response(_loginJson, 200, headers: _jsonHeaders);
+       }
+       if (path.endsWith('/menu-items')) {
+         return http.Response(_menuJson, 200, headers: _jsonHeaders);
+       }
+@@ -483,11 +546,124 @@ void main() {
+     await _openPayment(tester, api, auth, catalog);
+ 
+     await tester.tap(find.text('Batal'));
+     await tester.pumpAndSettle();
+ 
+     expect(find.byType(PaymentView), findsNothing);
+     expect(find.byType(LoginView), findsOneWidget);
+     expect(auth.isLoggedIn, isFalse);
+     expect(api.token, isNull);
+   });
++
++  testWidgets('landscape puts the QR on the left and the actions on the right',
++      (tester) async {
++    await _openLayout(tester, size: const Size(1280, 800));
++
++    final qr = tester.getRect(_qr);
++    final selesai = tester.getRect(_selesai);
++    expect(qr.center.dx, lessThan(selesai.center.dx));
++    expect(qr.right, lessThan(selesai.left));
++    expect(qr.width, greaterThan(400));
++    expect(qr.height, qr.width);
++    // Drawn up to that size, not left at the picture's own 290 pixels.
++    expect(tester.widget<Image>(_qr).fit, BoxFit.contain);
++
++    // The total and the lines sit with the buttons, above Selesai.
++    for (final finder in [
++      find.text('Rp4.000'),
++      find.text('Menu 1'),
++      find.text('Menu 2'),
++    ]) {
++      final rect = tester.getRect(finder);
++      expect(rect.left, greaterThan(qr.right));
++      expect(rect.bottom, lessThan(selesai.top));
++    }
++    expect(find.text('2 × Rp1.000'), findsNWidgets(2));
++
++    for (final button in [_selesai, _ubah, _batal]) {
++      expect(button.hitTestable(), findsOneWidget);
++    }
++  });
++
++  testWidgets('Selesai is the large accent button above the other two',
++      (tester) async {
++    await _openLayout(tester, size: const Size(1280, 800));
++
++    final selesai = tester.getRect(_selesai);
++    final ubah = tester.getRect(_ubah);
++    final batal = tester.getRect(_batal);
++    expect(ubah.center.dy, batal.center.dy);
++    expect(ubah.right, lessThan(batal.left));
++    expect(ubah.top, greaterThan(selesai.bottom));
++    expect(selesai.height, greaterThan(ubah.height));
++    expect(ubah.left, selesai.left);
++    expect(batal.right, selesai.right);
++
++    final fill = tester.widget<Material>(
++      find.descendant(of: _selesai, matching: find.byType(Material)),
++    );
++    expect(fill.color, AppColors.accent);
++    Color? colorOf(String label) => tester
++        .renderObject<RenderParagraph>(find.text(label))
++        .text
++        .style!
++        .color;
++    expect(colorOf('Selesai'), AppColors.onAccent);
++    expect(colorOf('Batal'), AppColors.danger);
++  });
++
++  for (final size in const [Size(1280, 800), Size(1024, 640)]) {
++    testWidgets(
++        'a long order keeps all three buttons on screen at '
++        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
++      await _openLayout(tester, size: size, lines: 25);
++
++      expect(tester.takeException(), isNull);
++      // Only the lines scroll: nothing has to be scrolled to reach a button.
++      for (final button in [_selesai, _ubah, _batal]) {
++        expect(button.hitTestable(), findsOneWidget);
++      }
++
++      await tester.scrollUntilVisible(
++        find.text('Menu 25'),
++        100,
++        scrollable: find.descendant(
++          of: find.byType(ListView),
++          matching: find.byType(Scrollable),
++        ),
++      );
++      expect(find.text('Menu 25').hitTestable(), findsOneWidget);
++      expect(_selesai.hitTestable(), findsOneWidget);
++    });
++  }
++
++  // The app supports 1024 and wider, but this screen has no back button: a
++  // narrower or shorter window must still leave every button reachable.
++  for (final size in const [Size(800, 600), Size(1024, 360)]) {
++    testWidgets(
++        'every button can be reached at '
++        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
++      await _openLayout(tester, size: const Size(1280, 800), lines: 25);
++      tester.view.physicalSize = size;
++      await tester.pumpAndSettle();
++
++      expect(tester.takeException(), isNull);
++      for (final button in [_selesai, _ubah, _batal]) {
++        await tester.ensureVisible(button);
++        await tester.pumpAndSettle();
++        expect(button.hitTestable(), findsOneWidget);
++      }
++    });
++  }
++
++  testWidgets('below 1024 wide the actions move under the QR', (tester) async {
++    await _openLayout(tester, size: const Size(1280, 800));
++    tester.view.physicalSize = const Size(1023, 800);
++    await tester.pumpAndSettle();
++
++    expect(tester.takeException(), isNull);
++    expect(
++      tester.getRect(_qr).bottom,
++      lessThan(tester.getRect(_selesai).top),
++    );
++  });
+ }

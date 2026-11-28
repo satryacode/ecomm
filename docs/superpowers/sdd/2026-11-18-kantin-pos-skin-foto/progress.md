@@ -61,3 +61,6 @@ Task 8: minor (Task 12 must cover): README.md:160,164 still list history_view.da
 Task 8: fix round 1/5 (1 addressed, 0 open; commits ce3bab5..274d607)
 Task 8: complete (commits dc876d1..274d607, review clean)
 Task 8: minor (deferred): Back on Katalog still leaves the app and drops token/cart (as at base); verify browser Back in Task 12
+Task 9: complete (commits e780ac7..37ab72c, review clean)
+Task 9: minor (deferred): order list capped at 176px with no scroll cue; square QR box letterboxes a portrait QRIS poster (README note); payment page stacks below 1024 instead of narrow message (accepted)
+Ruling (Task 11): countdown state stays in the view model / above the LayoutBuilder so a resize cannot restart it — reviewer heads-up
