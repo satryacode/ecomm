@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -43,8 +44,10 @@ class PaymentViewModel extends ChangeNotifier {
   void startCountdown({required VoidCallback onExpired}) {
     if (isRunning || _countdownStopped) return;
 
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _secondsLeft--;
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      // Not one second per call: a timer that was held back is called once for
+      // all the periods it missed, and tick counts every one of them.
+      _secondsLeft = max(0, countdownSeconds - timer.tick);
       if (isExpired) stopCountdown();
       notifyListeners();
       if (isExpired) onExpired();

@@ -149,6 +149,16 @@ class HistoryPane extends StatelessWidget {
           return ListTile(
             title: Text(formatTransactionTitle(tx)),
             trailing: Text(formatRupiah(tx.total)),
+            // The money the cashier adds up at closing time, so not the small
+            // grey text a ListTile gives its trailing side. The tile sets the
+            // colour of this style itself: textColor, or selectedColor.
+            leadingAndTrailingTextStyle: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  // Equal-width digits, so the amounts line up.
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+            textColor: AppColors.text,
             selected: history.selected?.id == tx.id,
             // Both are set here because a selected row is otherwise written in
             // the theme's primary colour, the pale accent, which cannot be

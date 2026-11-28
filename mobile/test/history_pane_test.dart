@@ -371,6 +371,36 @@ void main() {
     },
   );
 
+  // The money the cashier reconciles. A ListTile writes its trailing text
+  // small and grey unless told otherwise.
+  testWidgets('the amount of a sale is large and dark, on a normal row and on '
+      'a selected one', (tester) async {
+    await _open(tester, (_) => _ok(_day));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_row(_secondTitle));
+    await tester.pumpAndSettle();
+
+    for (final (title, colour) in [
+      (_firstTitle, AppColors.text),
+      (_secondTitle, AppColors.onAccent),
+    ]) {
+      final amount = find.descendant(
+        of: _row(title),
+        matching: find.text('Rp24.000'),
+      );
+      final style = tester.renderObject<RenderParagraph>(amount).text.style!;
+      expect(style.fontSize, greaterThanOrEqualTo(16), reason: title);
+      expect(style.fontWeight, FontWeight.w600, reason: title);
+      expect(
+        style.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+        reason: title,
+      );
+      expect(style.color, colour, reason: title);
+    }
+  });
+
   // A ListTile's fill is painted on the Material around the list, which does
   // not clip it unless that Material does.
   testWidgets('the fill of the selected sale stays inside the list', (

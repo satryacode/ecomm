@@ -88,7 +88,7 @@ class _HomeViewState extends State<HomeView> {
         // Null only between logging out and the login screen replacing this
         // one.
         cashierName: auth.cashierName ?? '',
-        onLogout: auth.logout,
+        onLogout: _logout,
         content: content,
         panel: panel,
       ),
@@ -123,6 +123,14 @@ class _HomeViewState extends State<HomeView> {
           ? (HistoryViewModel(context.read<ApiService>())..load())
           : null;
     });
+  }
+
+  void _logout() {
+    // Logging out takes this screen away, and _pay would then open no payment
+    // screen for a sale on its way to the server: it would stay pending.
+    if (context.read<CatalogViewModel>().isSubmitting) return;
+
+    context.read<AuthViewModel>().logout();
   }
 
   /// A failed refresh with items on screen keeps the grid and says so in a

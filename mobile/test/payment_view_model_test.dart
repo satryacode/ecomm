@@ -47,6 +47,49 @@ Future<http.Response> _neverCalled(http.Request request) async {
   fail('unexpected request: ${request.url}');
 }
 
+/// A periodic timer fired by hand. The fake clock of testWidgets delivers every
+/// tick one by one; a real timer that was held back fires once, with [tick]
+/// moved on by every period that passed.
+class _HeldBackTimer implements Timer {
+  _HeldBackTimer(this._callback);
+
+  final void Function(Timer) _callback;
+  int _tick = 0;
+  bool _isActive = true;
+
+  /// Fires once, [seconds] periods after the last time.
+  void fireAfter(int seconds) {
+    if (!_isActive) return;
+    _tick += seconds;
+    _callback(this);
+  }
+
+  @override
+  int get tick => _tick;
+
+  @override
+  bool get isActive => _isActive;
+
+  @override
+  void cancel() => _isActive = false;
+}
+
+/// Starts the countdown of [payment] on a timer the test fires itself.
+_HeldBackTimer _startHeldBack(
+  PaymentViewModel payment, {
+  required void Function() onExpired,
+}) {
+  late _HeldBackTimer timer;
+  runZoned(
+    () => payment.startCountdown(onExpired: onExpired),
+    zoneSpecification: ZoneSpecification(
+      createPeriodicTimer: (self, parent, zone, period, callback) =>
+          timer = _HeldBackTimer(callback),
+    ),
+  );
+  return timer;
+}
+
 void main() {
   test('complete turns the sale into a paid transaction', () async {
     final payment = _viewModel((request) async {
@@ -378,6 +421,40 @@ void main() {
     await tester.pump(const Duration(seconds: 59));
     expect(first, 1);
     expect(second, 0);
+
+    payment.dispose();
+  });
+
+  test('a timer that was held back counts every second it missed', () {
+    final payment = _viewModel(_neverCalled);
+    final timer = _startHeldBack(payment, onExpired: () {});
+
+    timer.fireAfter(1);
+    expect(payment.secondsLeft, 59);
+
+    timer.fireAfter(45);
+    expect(payment.secondsLeft, 14);
+    expect(payment.isExpired, isFalse);
+
+    payment.dispose();
+  });
+
+  test('a stall past the deadline expires the QR at the next firing, once', () {
+    final payment = _viewModel(_neverCalled);
+    var expiries = 0;
+    final timer = _startHeldBack(payment, onExpired: () => expiries++);
+    timer.fireAfter(10);
+
+    timer.fireAfter(75);
+
+    expect(payment.secondsLeft, 0);
+    expect(payment.isExpired, isTrue);
+    expect(payment.isRunning, isFalse);
+    expect(timer.isActive, isFalse);
+    expect(expiries, 1);
+
+    timer.fireAfter(1);
+    expect(expiries, 1);
 
     payment.dispose();
   });

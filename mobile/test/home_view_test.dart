@@ -1046,4 +1046,65 @@ void main() {
     expect(auth.isLoggedIn, isFalse);
     expect(api.token, isNull);
   });
+
+  // Logging out takes this screen away, and with it the only code that opens
+  // the payment screen for the sale on its way: a pending sale nobody could
+  // finish.
+  for (final accepted in [true, false]) {
+    final outcome = accepted ? 'is accepted' : 'fails';
+    testWidgets('Keluar does nothing while Bayar is in flight, and logs out '
+        'once it $outcome', (tester) async {
+      final response = Completer<http.Response>();
+      var logouts = 0;
+      final api = _api((request) {
+        if (request.url.path.endsWith('/login')) {
+          return _ok(
+            jsonEncode({
+              'token': '1|testtoken',
+              'user': {'id': 1, 'name': 'Siti Aminah', 'username': 'kasir'},
+            }),
+          );
+        }
+        if (request.url.path.endsWith('/logout')) {
+          logouts++;
+          return http.Response('', 204);
+        }
+        if (request.method != 'POST') return _ok(_menuJson);
+        if (request.url.path.endsWith('/cancel')) {
+          return _ok(_saleJson('failed'));
+        }
+        return response.future;
+      });
+      final auth = AuthViewModel(api);
+      await auth.login('kasir', 'kasir123');
+      await _open(tester, api, auth: auth);
+      await tester.tap(_card('Nasi Goreng'));
+      await tester.pump();
+      await tester.tap(_payButton);
+      await tester.pump();
+
+      await tester.tap(find.text('Keluar'));
+      // Not pumpAndSettle: the spinner on Bayar never settles.
+      await tester.pump();
+
+      expect(auth.isLoggedIn, isTrue);
+      expect(api.token, isNotNull);
+      expect(logouts, 0);
+
+      response.complete(accepted ? _ok(_saleJson('pending'), 201) : _boom());
+      await tester.pumpAndSettle();
+      if (accepted) {
+        expect(find.byType(PaymentView), findsOneWidget);
+        await tester.tap(find.text('Ubah pesanan'));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.text('Keluar'));
+      await tester.pumpAndSettle();
+
+      expect(auth.isLoggedIn, isFalse);
+      expect(api.token, isNull);
+      expect(logouts, 1);
+    });
+  }
 }

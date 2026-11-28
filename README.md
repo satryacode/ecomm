@@ -440,7 +440,7 @@ The payment screen gives a sale 60 seconds, shown as `MM:SS` above a bar that em
 
 Two answers are treated as they are for Ubah pesanan. A **401** returns to the login screen. A **409** means the sale is no longer `pending`, so it is closed out: **the cart is emptied** and the server's sentence is shown. That also happens if an earlier cancel reached the server but its answer was lost on the way back: Coba lagi is then answered with 409, and the order has to be entered again.
 
-The clock counts the ticks of a one-second timer, not the time of day, so if the device or browser holds the timer back, the 60 seconds last longer.
+The time left is worked out from the `tick` of a one-second timer, which counts the one-second periods that have passed, including any in which the timer could not fire. If the device or browser holds the timer back, the clock catches up the next time it fires instead of running longer. Nothing happens before then, so an overdue sale is cancelled at that firing. Time a device spends fully asleep may not be counted.
 
 ## API reference
 

@@ -13,7 +13,14 @@ import '../viewmodels/catalog_view_model.dart';
 import '../viewmodels/payment_view_model.dart';
 import 'widgets/app_shell.dart';
 
-/// Shows the QR for one pending sale. Selesai and Batal are the only ways out.
+/// Shows the QR for one pending sale. There is no back button or back gesture.
+/// The screen closes only when:
+///
+/// * Selesai, Ubah pesanan or Batal succeeds;
+/// * the cancel sent when the time runs out, or by Coba lagi, succeeds;
+/// * any request is answered 401, which ends the session;
+/// * a cancel (Ubah pesanan, Batal, the expiry or Coba lagi) is answered 409,
+///   because the sale is no longer pending.
 class PaymentView extends StatefulWidget {
   const PaymentView({super.key, required this.transaction});
 
@@ -264,8 +271,9 @@ class _PaymentViewState extends State<PaymentView> {
       return;
     }
 
-    // Anything else leaves the sale pending, so stay on this screen: Batal is
-    // the only other way out, and it must remain available.
+    // Anything else keeps the cashier here. Ubah pesanan and Batal must remain
+    // available: they are the ways on from a sale that is still pending, and if
+    // it turns out not to be, the 409 they get closes it.
     // Both of the server's 409s mean the stock on screen may be stale.
     if (payment.errorStatusCode == 409) catalog.loadMenuItems();
     await showDialog<void>(
