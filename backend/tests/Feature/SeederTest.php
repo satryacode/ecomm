@@ -63,4 +63,62 @@ class SeederTest extends TestCase
         $this->assertSame(3000, MenuItem::where('name', 'Es Teh Manis')->value('price'));
         $this->assertSame(10000, MenuItem::where('name', 'Jus Alpukat')->value('price'));
     }
+
+    public function test_no_trademark_names_are_seeded(): void
+    {
+        $this->seed();
+
+        $this->assertSame(0, MenuItem::where('name', 'Yakult')->count());
+
+        $yogurt = MenuItem::where('name', 'Minuman Yogurt')->first();
+        $this->assertNotNull($yogurt);
+        $this->assertSame(4000, $yogurt->price);
+        $this->assertSame(30, $yogurt->stock);
+        $this->assertSame('drink', $yogurt->category);
+    }
+
+    public function test_every_seeded_image_file_exists_and_is_small(): void
+    {
+        $this->seed();
+
+        $items = MenuItem::whereNotNull('image')->get();
+        $this->assertGreaterThan(0, $items->count());
+
+        foreach ($items as $item) {
+            $path = public_path('images/menu/'.$item->image);
+            $this->assertFileExists($path, "Missing photo for {$item->name}: {$item->image}");
+            $this->assertLessThanOrEqual(150 * 1024, filesize($path), "Photo for {$item->name} exceeds 150 KB: {$item->image}");
+        }
+    }
+
+    public function test_every_photo_is_attributed(): void
+    {
+        $this->seed();
+
+        $attribution = file_get_contents(database_path('seeders/FOTO-SUMBER.md'));
+
+        $items = MenuItem::whereNotNull('image')->get();
+        $this->assertGreaterThan(0, $items->count());
+
+        foreach ($items as $item) {
+            $this->assertStringContainsString($item->image, $attribution, "FOTO-SUMBER.md is missing the file {$item->image}");
+            $this->assertStringContainsString($item->name, $attribution, "FOTO-SUMBER.md is missing the item {$item->name}");
+        }
+    }
+
+    public function test_no_orphan_photo_files(): void
+    {
+        $this->seed();
+
+        $seededImages = MenuItem::whereNotNull('image')->pluck('image')->all();
+
+        $folder = public_path('images/menu');
+        $files = array_values(array_diff(scandir($folder), ['.', '..']));
+
+        $this->assertNotEmpty($files);
+
+        foreach ($files as $file) {
+            $this->assertContains($file, $seededImages, "{$file} exists in the photo folder but no seeded row references it");
+        }
+    }
 }
