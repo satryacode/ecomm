@@ -1,0 +1,997 @@
+aab81f4 feat(mobile): add the three-column shell and the always-visible order panel
+ mobile/lib/views/widgets/app_shell.dart   | 204 +++++++++++++++++++
+ mobile/lib/views/widgets/order_panel.dart | 147 ++++++++++++++
+ mobile/test/app_shell_test.dart           | 300 ++++++++++++++++++++++++++++
+ mobile/test/order_panel_test.dart         | 316 ++++++++++++++++++++++++++++++
+ 4 files changed, 967 insertions(+)
+diff --git a/mobile/lib/views/widgets/app_shell.dart b/mobile/lib/views/widgets/app_shell.dart
+new file mode 100644
+index 0000000..1ee68a7
+--- /dev/null
++++ b/mobile/lib/views/widgets/app_shell.dart
+@@ -0,0 +1,204 @@
++import 'package:material_ui/material_ui.dart';
++
++import '../../theme/app_theme.dart';
++
++/// The two places the sidebar can take the cashier.
++enum AppSection { katalog, riwayat }
++
++/// The narrowest window the three columns are laid out for.
++const double minimumShellWidth = 1024;
++
++const double _sidebarWidth = 200;
++const double _panelWidth = 320;
++
++/// The frame around the working screen: the sidebar on the left, [content] in
++/// the middle and [panel] on the right.
++///
++/// A window narrower than [minimumShellWidth] gets a message instead, and
++/// neither [content] nor [panel] is built. Their widget state is therefore
++/// lost, so anything that must survive a resize has to be held above the shell.
++class AppShell extends StatelessWidget {
++  const AppShell({
++    super.key,
++    required this.section,
++    required this.onSection,
++    required this.cashierName,
++    required this.onLogout,
++    required this.content,
++    required this.panel,
++  });
++
++  /// The section highlighted in the sidebar.
++  final AppSection section;
++  final ValueChanged<AppSection> onSection;
++  final String cashierName;
++  final VoidCallback onLogout;
++  final Widget content;
++  final Widget panel;
++
++  @override
++  Widget build(BuildContext context) {
++    return Scaffold(
++      body: LayoutBuilder(
++        builder: (context, constraints) {
++          if (constraints.maxWidth < minimumShellWidth) {
++            return const _TooNarrow();
++          }
++
++          return Row(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              SizedBox(
++                key: const ValueKey('shell-sidebar'),
++                width: _sidebarWidth,
++                child: _Sidebar(
++                  section: section,
++                  onSection: onSection,
++                  cashierName: cashierName,
++                  onLogout: onLogout,
++                ),
++              ),
++              // There is no AppBar, so each column keeps clear of the status
++              // bar and the screen edges by itself.
++              Expanded(
++                child: SafeArea(left: false, right: false, child: content),
++              ),
++              SizedBox(
++                key: const ValueKey('shell-panel'),
++                width: _panelWidth,
++                child: Material(
++                  color: AppColors.card,
++                  child: SafeArea(left: false, child: panel),
++                ),
++              ),
++            ],
++          );
++        },
++      ),
++    );
++  }
++}
++
++class _Sidebar extends StatelessWidget {
++  const _Sidebar({
++    required this.section,
++    required this.onSection,
++    required this.cashierName,
++    required this.onLogout,
++  });
++
++  final AppSection section;
++  final ValueChanged<AppSection> onSection;
++  final String cashierName;
++  final VoidCallback onLogout;
++
++  @override
++  Widget build(BuildContext context) {
++    final textTheme = Theme.of(context).textTheme;
++
++    return Material(
++      color: AppColors.sidebar,
++      child: SafeArea(
++        right: false,
++        child: Padding(
++          padding: const EdgeInsets.all(12),
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Padding(
++                padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
++                child: Text(
++                  'Kasir Kantin',
++                  style: textTheme.titleLarge?.copyWith(
++                    color: AppColors.card,
++                    fontWeight: FontWeight.bold,
++                  ),
++                ),
++              ),
++              _SidebarButton(
++                icon: Icons.restaurant_menu,
++                label: 'Katalog',
++                selected: section == AppSection.katalog,
++                onPressed: () => onSection(AppSection.katalog),
++              ),
++              const SizedBox(height: 4),
++              _SidebarButton(
++                icon: Icons.history,
++                label: 'Riwayat',
++                selected: section == AppSection.riwayat,
++                onPressed: () => onSection(AppSection.riwayat),
++              ),
++              const Spacer(),
++              Padding(
++                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
++                child: Text(
++                  cashierName,
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                  style: textTheme.bodyMedium?.copyWith(color: AppColors.page),
++                ),
++              ),
++              _SidebarButton(
++                icon: Icons.logout,
++                label: 'Keluar',
++                selected: false,
++                onPressed: onLogout,
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// One row of the sidebar. The selected one is filled with the accent.
++class _SidebarButton extends StatelessWidget {
++  const _SidebarButton({
++    required this.icon,
++    required this.label,
++    required this.selected,
++    required this.onPressed,
++  });
++
++  final IconData icon;
++  final String label;
++  final bool selected;
++  final VoidCallback onPressed;
++
++  @override
++  Widget build(BuildContext context) {
++    return TextButton.icon(
++      // The theme draws text buttons in the dark text colour, made for white
++      // surfaces. On the sidebar both colours have to be set here.
++      style: TextButton.styleFrom(
++        foregroundColor: selected ? AppColors.onAccent : AppColors.card,
++        backgroundColor: selected ? AppColors.accent : null,
++        alignment: Alignment.centerLeft,
++        minimumSize: const Size.fromHeight(48),
++      ),
++      onPressed: onPressed,
++      icon: Icon(icon),
++      label: Text(label),
++    );
++  }
++}
++
++/// Shown in place of the three columns when they cannot fit.
++class _TooNarrow extends StatelessWidget {
++  const _TooNarrow();
++
++  @override
++  Widget build(BuildContext context) {
++    return const Center(
++      child: Padding(
++        padding: EdgeInsets.all(24),
++        child: Text(
++          'Layar terlalu sempit. Perbesar jendela atau putar perangkat ke '
++          'posisi landscape.',
++          textAlign: TextAlign.center,
++        ),
++      ),
++    );
++  }
++}
+diff --git a/mobile/lib/views/widgets/order_panel.dart b/mobile/lib/views/widgets/order_panel.dart
+new file mode 100644
+index 0000000..8dfe77e
+--- /dev/null
++++ b/mobile/lib/views/widgets/order_panel.dart
+@@ -0,0 +1,147 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++import '../../format.dart';
++import '../../models/cart_line.dart';
++import '../../theme/app_theme.dart';
++import '../../viewmodels/catalog_view_model.dart';
++
++/// The order being built: its lines, which scroll, above the total and Bayar,
++/// which stay where they are.
++class OrderPanel extends StatelessWidget {
++  const OrderPanel({super.key, required this.onPay});
++
++  /// Called when Bayar is pressed. Checking out and opening the payment screen
++  /// are the caller's job.
++  final VoidCallback onPay;
++
++  @override
++  Widget build(BuildContext context) {
++    final catalog = context.watch<CatalogViewModel>();
++    final textTheme = Theme.of(context).textTheme;
++    final cart = catalog.cart;
++    final canPay = cart.isNotEmpty && !catalog.isSubmitting;
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Padding(
++          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
++          child: Text('Pesanan', style: textTheme.titleLarge),
++        ),
++        Expanded(
++          child: cart.isEmpty
++              ? Center(
++                  child: Text(
++                    'Keranjang masih kosong.',
++                    style: textTheme.bodyMedium?.copyWith(
++                      color: AppColors.textSecondary,
++                    ),
++                  ),
++                )
++              : ListView.separated(
++                  itemCount: cart.length,
++                  separatorBuilder: (_, _) => const Divider(height: 1),
++                  itemBuilder: (context, index) => _OrderRow(line: cart[index]),
++                ),
++        ),
++        const Divider(height: 1),
++        Padding(
++          padding: const EdgeInsets.all(16),
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Row(
++                children: [
++                  Text('Total', style: textTheme.titleMedium),
++                  const SizedBox(width: 12),
++                  Expanded(
++                    // A very large total shrinks rather than breaking in two.
++                    child: FittedBox(
++                      fit: BoxFit.scaleDown,
++                      alignment: Alignment.centerRight,
++                      child: Text(
++                        formatRupiah(catalog.cartTotal),
++                        style: textTheme.headlineSmall?.copyWith(
++                          fontWeight: FontWeight.bold,
++                        ),
++                      ),
++                    ),
++                  ),
++                ],
++              ),
++              const SizedBox(height: 12),
++              FilledButton(
++                style: FilledButton.styleFrom(
++                  minimumSize: const Size.fromHeight(48),
++                ),
++                onPressed: canPay ? onPay : null,
++                child: catalog.isSubmitting
++                    ? const SizedBox(
++                        height: 20,
++                        width: 20,
++                        child: CircularProgressIndicator(strokeWidth: 2),
++                      )
++                    : const Text('Bayar'),
++              ),
++            ],
++          ),
++        ),
++      ],
++    );
++  }
++}
++
++class _OrderRow extends StatelessWidget {
++  const _OrderRow({required this.line});
++
++  final CartLine line;
++
++  @override
++  Widget build(BuildContext context) {
++    final catalog = context.read<CatalogViewModel>();
++    final textTheme = Theme.of(context).textTheme;
++
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
++      child: Row(
++        children: [
++          Expanded(
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Text(
++                  line.menuItem.name,
++                  maxLines: 2,
++                  overflow: TextOverflow.ellipsis,
++                  style: textTheme.titleSmall,
++                ),
++                Text(
++                  '${formatRupiah(line.menuItem.price)} × ${line.quantity}'
++                  '  =  ${formatRupiah(line.subtotal)}',
++                  style: textTheme.bodySmall?.copyWith(
++                    color: AppColors.textSecondary,
++                  ),
++                ),
++              ],
++            ),
++          ),
++          IconButton(
++            icon: const Icon(Icons.remove),
++            tooltip: 'Kurangi',
++            onPressed: () => catalog.decrease(line),
++          ),
++          Text('${line.quantity}'),
++          IconButton(
++            icon: const Icon(Icons.add),
++            tooltip: 'Tambah',
++            // Show the stock cap; the ViewModel is what enforces it.
++            onPressed: line.quantity >= line.menuItem.stock
++                ? null
++                : () => catalog.increase(line),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/mobile/test/app_shell_test.dart b/mobile/test/app_shell_test.dart
+new file mode 100644
+index 0000000..dac26a6
+--- /dev/null
++++ b/mobile/test/app_shell_test.dart
+@@ -0,0 +1,300 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:kantin_pos/views/widgets/app_shell.dart';
++import 'package:material_ui/material_ui.dart';
++
++const _sidebar = ValueKey('shell-sidebar');
++const _panel = ValueKey('shell-panel');
++const _narrowMessage =
++    'Layar terlalu sempit. Perbesar jendela atau putar '
++    'perangkat ke posisi landscape.';
++const _sidebarLabels = [
++  'Kasir Kantin',
++  'Katalog',
++  'Riwayat',
++  'Siti Aminah',
++  'Keluar',
++];
++
++void _setSurface(WidgetTester tester, double width, double height) {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = Size(width, height);
++  addTearDown(tester.view.reset);
++}
++
++Widget _app({
++  AppSection section = AppSection.katalog,
++  ValueChanged<AppSection>? onSection,
++  VoidCallback? onLogout,
++  String cashierName = 'Siti Aminah',
++  Widget content = const Text('content-marker'),
++  Widget panel = const Text('panel-marker'),
++}) {
++  return MaterialApp(
++    theme: buildAppTheme(),
++    home: AppShell(
++      section: section,
++      onSection: onSection ?? (_) {},
++      cashierName: cashierName,
++      onLogout: onLogout ?? () {},
++      content: content,
++      panel: panel,
++    ),
++  );
++}
++
++/// The WCAG contrast ratio of two opaque colours, from 1 to 21.
++double _contrast(Color a, Color b) {
++  final first = a.computeLuminance() + 0.05;
++  final second = b.computeLuminance() + 0.05;
++  return first > second ? first / second : second / first;
++}
++
++/// The colour the text or icon found by [finder] is actually drawn in.
++Color _drawnColor(WidgetTester tester, Finder finder) {
++  final glyphs = tester.widget<RichText>(
++    find.descendant(of: finder, matching: find.byType(RichText)),
++  );
++  return glyphs.text.style!.color!;
++}
++
++/// What is painted behind [text]: the nearest Material with a visible colour.
++Color _backgroundOf(WidgetTester tester, String text) {
++  final materials = tester.widgetList<Material>(
++    find.ancestor(of: find.text(text), matching: find.byType(Material)),
++  );
++  return materials
++      .map((material) => material.color)
++      .firstWhere((color) => color != null && color.a > 0)!;
++}
++
++void main() {
++  testWidgets('three columns: a 200 sidebar, the content and a 320 panel', (
++    tester,
++  ) async {
++    _setSurface(tester, 1280, 800);
++
++    await tester.pumpWidget(
++      _app(content: const SizedBox.expand(key: ValueKey('content'))),
++    );
++
++    expect(tester.getSize(find.byKey(_sidebar)).width, 200);
++    expect(tester.getSize(find.byKey(_panel)).width, 320);
++    expect(
++      tester.getRect(find.byKey(_sidebar)),
++      const Rect.fromLTWH(0, 0, 200, 800),
++    );
++    expect(
++      tester.getRect(find.byKey(const ValueKey('content'))),
++      const Rect.fromLTWH(200, 0, 760, 800),
++    );
++    expect(
++      tester.getRect(find.byKey(_panel)),
++      const Rect.fromLTWH(960, 0, 320, 800),
++    );
++  });
++
++  testWidgets('the content and the panel are placed in their columns', (
++    tester,
++  ) async {
++    _setSurface(tester, 1280, 800);
++
++    await tester.pumpWidget(_app());
++
++    expect(
++      find.descendant(
++        of: find.byKey(_panel),
++        matching: find.text('panel-marker'),
++      ),
++      findsOneWidget,
++    );
++    expect(find.text('content-marker'), findsOneWidget);
++    expect(find.text(_narrowMessage), findsNothing);
++  });
++
++  testWidgets(
++    'the sidebar shows the brand, both sections, cashier and Keluar',
++    (tester) async {
++      _setSurface(tester, 1280, 800);
++
++      await tester.pumpWidget(_app());
++
++      for (final label in _sidebarLabels) {
++        expect(
++          find.descendant(of: find.byKey(_sidebar), matching: find.text(label)),
++          findsOneWidget,
++          reason: label,
++        );
++      }
++    },
++  );
++
++  testWidgets('tapping a section reports it', (tester) async {
++    _setSurface(tester, 1280, 800);
++    final picked = <AppSection>[];
++
++    await tester.pumpWidget(_app(onSection: picked.add));
++    await tester.tap(find.text('Riwayat'));
++    await tester.tap(find.text('Katalog'));
++
++    expect(picked, [AppSection.riwayat, AppSection.katalog]);
++  });
++
++  testWidgets('Keluar logs out', (tester) async {
++    _setSurface(tester, 1280, 800);
++    var logouts = 0;
++
++    await tester.pumpWidget(_app(onLogout: () => logouts++));
++    await tester.tap(find.text('Keluar'));
++
++    expect(logouts, 1);
++  });
++
++  testWidgets('only the active section is filled with the accent', (
++    tester,
++  ) async {
++    _setSurface(tester, 1280, 800);
++
++    await tester.pumpWidget(_app(section: AppSection.katalog));
++
++    expect(_backgroundOf(tester, 'Katalog'), AppColors.accent);
++    expect(_backgroundOf(tester, 'Riwayat'), AppColors.sidebar);
++
++    await tester.pumpWidget(_app(section: AppSection.riwayat));
++    await tester.pumpAndSettle();
++
++    expect(_backgroundOf(tester, 'Katalog'), AppColors.sidebar);
++    expect(_backgroundOf(tester, 'Riwayat'), AppColors.accent);
++  });
++
++  // The theme draws text buttons in the dark text colour, which would vanish
++  // on the dark sidebar.
++  testWidgets('every sidebar label and icon can be read', (tester) async {
++    _setSurface(tester, 1280, 800);
++
++    await tester.pumpWidget(_app(section: AppSection.katalog));
++
++    for (final label in _sidebarLabels) {
++      expect(
++        _contrast(
++          _drawnColor(tester, find.text(label)),
++          _backgroundOf(tester, label),
++        ),
++        greaterThan(4.5),
++        reason: label,
++      );
++    }
++    expect(
++      _drawnColor(tester, find.byIcon(Icons.restaurant_menu)),
++      AppColors.onAccent,
++    );
++    for (final icon in [Icons.history, Icons.logout]) {
++      expect(
++        _contrast(_drawnColor(tester, find.byIcon(icon)), AppColors.sidebar),
++        greaterThan(4.5),
++      );
++    }
++  });
++
++  testWidgets('1024 wide is still supported, even with a long cashier name', (
++    tester,
++  ) async {
++    _setSurface(tester, 1024, 640);
++
++    await tester.pumpWidget(
++      _app(cashierName: 'Raden Mas Soerjo Adiningrat Prawirodirdjo Kusumo'),
++    );
++
++    expect(tester.takeException(), isNull);
++    expect(tester.getSize(find.byKey(_sidebar)).width, 200);
++    expect(tester.getSize(find.byKey(_panel)).width, 320);
++    expect(find.text(_narrowMessage), findsNothing);
++  });
++
++  testWidgets('below 1024 only the message is built', (tester) async {
++    _setSurface(tester, 1023, 800);
++    var builds = 0;
++    Widget marker(String text) => Builder(
++      builder: (_) {
++        builds++;
++        return Text(text);
++      },
++    );
++
++    await tester.pumpWidget(
++      _app(content: marker('content-marker'), panel: marker('panel-marker')),
++    );
++
++    expect(tester.takeException(), isNull);
++    expect(find.text(_narrowMessage), findsOneWidget);
++    expect(
++      tester.getCenter(find.text(_narrowMessage)),
++      const Offset(511.5, 400),
++    );
++    expect(find.text('content-marker'), findsNothing);
++    expect(find.text('panel-marker'), findsNothing);
++    expect(builds, 0);
++    expect(find.byKey(_sidebar), findsNothing);
++    expect(find.byKey(_panel), findsNothing);
++  });
++
++  testWidgets('a phone-sized window shows the message without overflowing', (
++    tester,
++  ) async {
++    _setSurface(tester, 320, 480);
++
++    await tester.pumpWidget(_app());
++
++    expect(tester.takeException(), isNull);
++    expect(find.text(_narrowMessage), findsOneWidget);
++  });
++
++  // Review Focus 5.
++  testWidgets('widening the window brings everything back as it was', (
++    tester,
++  ) async {
++    _setSurface(tester, 1280, 800);
++    await tester.pumpWidget(const _CounterHost());
++    await tester.tap(find.text('content-marker 0'));
++    await tester.pump();
++    expect(find.text('content-marker 1'), findsOneWidget);
++
++    tester.view.physicalSize = const Size(1000, 800);
++    await tester.pump();
++
++    expect(find.text(_narrowMessage), findsOneWidget);
++    expect(find.text('content-marker 1'), findsNothing);
++    expect(find.text('panel-marker 1'), findsNothing);
++
++    tester.view.physicalSize = const Size(1280, 800);
++    await tester.pump();
++
++    expect(find.text(_narrowMessage), findsNothing);
++    expect(find.text('content-marker 1'), findsOneWidget);
++    expect(find.text('panel-marker 1'), findsOneWidget);
++  });
++}
++
++/// Holds state above the shell, the way the real screen holds the cart and the
++/// selected section.
++class _CounterHost extends StatefulWidget {
++  const _CounterHost();
++
++  @override
++  State<_CounterHost> createState() => _CounterHostState();
++}
++
++class _CounterHostState extends State<_CounterHost> {
++  int _count = 0;
++
++  @override
++  Widget build(BuildContext context) {
++    return _app(
++      content: TextButton(
++        onPressed: () => setState(() => _count++),
++        child: Text('content-marker $_count'),
++      ),
++      panel: Text('panel-marker $_count'),
++    );
++  }
++}
+diff --git a/mobile/test/order_panel_test.dart b/mobile/test/order_panel_test.dart
+new file mode 100644
+index 0000000..2a23dbf
+--- /dev/null
++++ b/mobile/test/order_panel_test.dart
+@@ -0,0 +1,316 @@
++import 'dart:async';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:kantin_pos/models/menu_item.dart';
++import 'package:kantin_pos/services/api_service.dart';
++import 'package:kantin_pos/theme/app_theme.dart';
++import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
++import 'package:kantin_pos/views/widgets/order_panel.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:provider/provider.dart';
++
++const _nasiGoreng = MenuItem(
++  id: 1,
++  name: 'Nasi Goreng',
++  category: 'food',
++  price: 10000,
++  stock: 15,
++);
++const _esTeh = MenuItem(
++  id: 2,
++  name: 'Es Teh Manis',
++  category: 'drink',
++  price: 3000,
++  stock: 20,
++);
++const _scarce = MenuItem(
++  id: 3,
++  name: 'Soto',
++  category: 'food',
++  price: 12000,
++  stock: 2,
++);
++
++const _panelKey = ValueKey('panel-under-test');
++
++/// A view model whose server answers every request through [handler].
++CatalogViewModel _viewModel([
++  Future<http.Response> Function(http.Request)? handler,
++]) {
++  return CatalogViewModel(
++    ApiService(
++      client: MockClient(handler ?? (_) async => http.Response('', 500)),
++    ),
++  );
++}
++
++/// The panel at the width the shell gives it.
++Future<void> _pumpPanel(
++  WidgetTester tester,
++  CatalogViewModel catalog, {
++  VoidCallback? onPay,
++}) async {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = const Size(1280, 800);
++  addTearDown(tester.view.reset);
++
++  await tester.pumpWidget(
++    ChangeNotifierProvider<CatalogViewModel>.value(
++      value: catalog,
++      child: MaterialApp(
++        theme: buildAppTheme(),
++        home: Scaffold(
++          body: Center(
++            child: SizedBox(
++              key: _panelKey,
++              width: 320,
++              height: 700,
++              child: OrderPanel(onPay: onPay ?? () {}),
++            ),
++          ),
++        ),
++      ),
++    ),
++  );
++}
++
++final Finder _payButton = find.byType(FilledButton);
++
++bool _payEnabled(WidgetTester tester) =>
++    tester.widget<FilledButton>(_payButton).onPressed != null;
++
++/// The - or + button of the only line on screen.
++IconButton _stepper(WidgetTester tester, String tooltip) {
++  return tester.widget<IconButton>(
++    find.ancestor(
++      of: find.byTooltip(tooltip),
++      matching: find.byType(IconButton),
++    ),
++  );
++}
++
++void main() {
++  testWidgets('an empty cart says so and cannot be paid', (tester) async {
++    var pays = 0;
++
++    await _pumpPanel(tester, _viewModel(), onPay: () => pays++);
++
++    expect(find.text('Pesanan'), findsOneWidget);
++    expect(find.text('Keranjang masih kosong.'), findsOneWidget);
++    expect(find.text('Total'), findsOneWidget);
++    expect(find.text('Rp0'), findsOneWidget);
++    expect(find.text('Bayar'), findsOneWidget);
++    expect(_payEnabled(tester), isFalse);
++
++    await tester.tap(_payButton);
++    expect(pays, 0);
++  });
++
++  testWidgets('each line shows its name and the sum behind its subtotal', (
++    tester,
++  ) async {
++    final catalog = _viewModel()
++      ..addToCart(_nasiGoreng)
++      ..addToCart(_nasiGoreng);
++
++    await _pumpPanel(tester, catalog);
++
++    expect(find.text('Nasi Goreng'), findsOneWidget);
++    expect(find.text('Rp10.000 × 2  =  Rp20.000'), findsOneWidget);
++    expect(find.text('2'), findsOneWidget);
++    expect(find.text('Keranjang masih kosong.'), findsNothing);
++  });
++
++  testWidgets('the total covers every line', (tester) async {
++    final catalog = _viewModel()
++      ..addToCart(_nasiGoreng)
++      ..addToCart(_esTeh)
++      ..addToCart(_esTeh);
++
++    await _pumpPanel(tester, catalog);
++
++    expect(find.text('Nasi Goreng'), findsOneWidget);
++    expect(find.text('Es Teh Manis'), findsOneWidget);
++    expect(find.text('Rp16.000'), findsOneWidget);
++  });
++
++  testWidgets('a line added later appears at once', (tester) async {
++    final catalog = _viewModel();
++    await _pumpPanel(tester, catalog);
++
++    catalog.addToCart(_esTeh);
++    await tester.pump();
++
++    expect(find.text('Es Teh Manis'), findsOneWidget);
++    expect(_payEnabled(tester), isTrue);
++  });
++
++  testWidgets('+ and - change the quantity and the total', (tester) async {
++    final catalog = _viewModel()..addToCart(_nasiGoreng);
++    await _pumpPanel(tester, catalog);
++
++    await tester.tap(find.byTooltip('Tambah'));
++    await tester.pump();
++    expect(find.text('Rp10.000 × 2  =  Rp20.000'), findsOneWidget);
++    expect(find.text('Rp20.000'), findsOneWidget);
++
++    await tester.tap(find.byTooltip('Kurangi'));
++    await tester.pump();
++    expect(find.text('Rp10.000 × 1  =  Rp10.000'), findsOneWidget);
++    expect(catalog.cartTotal, 10000);
++  });
++
++  testWidgets('- on the last one removes the line', (tester) async {
++    final catalog = _viewModel()..addToCart(_nasiGoreng);
++    await _pumpPanel(tester, catalog);
++
++    await tester.tap(find.byTooltip('Kurangi'));
++    await tester.pump();
++
++    expect(find.text('Nasi Goreng'), findsNothing);
++    expect(find.text('Keranjang masih kosong.'), findsOneWidget);
++    expect(_payEnabled(tester), isFalse);
++  });
++
++  testWidgets('+ is disabled at the stock cap', (tester) async {
++    final catalog = _viewModel()..addToCart(_scarce);
++    await _pumpPanel(tester, catalog);
++    expect(_stepper(tester, 'Tambah').onPressed, isNotNull);
++
++    await tester.tap(find.byTooltip('Tambah'));
++    await tester.pump();
++
++    expect(_stepper(tester, 'Tambah').onPressed, isNull);
++    expect(_stepper(tester, 'Kurangi').onPressed, isNotNull);
++
++    await tester.tap(find.byTooltip('Kurangi'));
++    await tester.pump();
++
++    expect(_stepper(tester, 'Tambah').onPressed, isNotNull);
++  });
++
++  // The accent is a pale lime, which would all but vanish on the white panel.
++  testWidgets('the - and + icons are not drawn in the accent', (tester) async {
++    await _pumpPanel(tester, _viewModel()..addToCart(_nasiGoreng));
++
++    for (final icon in [Icons.remove, Icons.add]) {
++      final glyph = tester.widget<RichText>(
++        find.descendant(of: find.byIcon(icon), matching: find.byType(RichText)),
++      );
++      expect(glyph.text.style!.color, AppColors.textSecondary);
++    }
++  });
++
++  testWidgets('Bayar is a lime button that only calls onPay', (tester) async {
++    var requests = 0;
++    var pays = 0;
++    final catalog = _viewModel((_) async {
++      requests++;
++      return http.Response('', 500);
++    })..addToCart(_nasiGoreng);
++    await _pumpPanel(tester, catalog, onPay: () => pays++);
++    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
++
++    final fill = tester.widget<Material>(
++      find.descendant(of: _payButton, matching: find.byType(Material)),
++    );
++    expect(fill.color, AppColors.accent);
++
++    await tester.tap(_payButton);
++    await tester.pumpAndSettle();
++
++    expect(pays, 1);
++    expect(requests, 0);
++    expect(navigator.canPop(), isFalse);
++    expect(catalog.cart, hasLength(1));
++  });
++
++  testWidgets('while submitting Bayar is disabled and shows a spinner', (
++    tester,
++  ) async {
++    final response = Completer<http.Response>();
++    final catalog = _viewModel((_) => response.future)..addToCart(_nasiGoreng);
++    await _pumpPanel(tester, catalog);
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++
++    final checkout = catalog.checkout();
++    await tester.pump();
++
++    expect(_payEnabled(tester), isFalse);
++    expect(
++      find.descendant(
++        of: _payButton,
++        matching: find.byType(CircularProgressIndicator),
++      ),
++      findsOneWidget,
++    );
++    expect(find.text('Bayar'), findsNothing);
++
++    response.complete(http.Response('', 500));
++    await checkout;
++    await tester.pump();
++
++    expect(_payEnabled(tester), isTrue);
++    expect(find.byType(CircularProgressIndicator), findsNothing);
++  });
++
++  // Review Focus 3.
++  testWidgets('25 lines scroll while the total and Bayar stay put', (
++    tester,
++  ) async {
++    final catalog = _viewModel();
++    for (var i = 1; i <= 25; i++) {
++      catalog.addToCart(
++        MenuItem(
++          id: i,
++          name: 'Menu $i',
++          category: 'food',
++          price: 1000,
++          stock: 5,
++        ),
++      );
++    }
++
++    await _pumpPanel(tester, catalog);
++
++    expect(tester.takeException(), isNull);
++    final panel = tester.getRect(find.byKey(_panelKey));
++    expect(panel.size, const Size(320, 700));
++    final button = tester.getRect(_payButton);
++    expect(panel.expandToInclude(button), panel);
++    expect(find.text('Rp25.000').hitTestable(), findsOneWidget);
++    expect(_payButton.hitTestable(), findsOneWidget);
++    expect(find.text('Menu 25').hitTestable(), findsNothing);
++
++    await tester.scrollUntilVisible(
++      find.text('Menu 25'),
++      200,
++      scrollable: find.byType(Scrollable),
++    );
++    await tester.pumpAndSettle();
++
++    expect(find.text('Menu 25').hitTestable(), findsOneWidget);
++    expect(tester.getRect(_payButton), button);
++    expect(find.text('Rp25.000').hitTestable(), findsOneWidget);
++  });
++
++  testWidgets('a long name and a large total do not overflow', (tester) async {
++    final catalog = _viewModel()
++      ..addToCart(
++        const MenuItem(
++          id: 9,
++          name: 'Nasi Ayam Geprek Spesial Level Lima Pakai Telur Mata Sapi',
++          category: 'food',
++          price: 999999999,
++          stock: 1000,
++        ),
++      );
++
++    await _pumpPanel(tester, catalog);
++
++    expect(tester.takeException(), isNull);
++    expect(find.text('Rp999.999.999'), findsOneWidget);
++  });
++}

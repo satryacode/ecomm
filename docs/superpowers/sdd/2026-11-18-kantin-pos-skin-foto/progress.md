@@ -47,3 +47,6 @@ Task 5: fix round 1/5 (2 addressed, 0 open; commits cadfc41..1366514)
 Ruling: tenth colour AppColors.soldOutCard accepted though not in spec §7.3 table — spec §7.2/§4.1 require sold-out to stay loud — if wrong, one constant to remove
 Task 5: complete (commits a832687..1366514, review clean)
 Task 5: minor (deferred): sold-out name/price contrast ~3.9:1 on tint; tint lightness nearly equals page background
+Task 6: complete (commits 608bf51..aab81f4, review clean)
+Task 6: minor (deferred): steppers enabled while isSubmitting (carried from CartView); selected section shown by colour only; stepper width shifts with digits; card/page colours used as sidebar text colours
+Ruling (Task 7): category selection lives above AppShell, and SnackBars must not cover total/Bayar, with screen-level tests for both — Review Focus 5 and 3 — if wrong, small layout rework
