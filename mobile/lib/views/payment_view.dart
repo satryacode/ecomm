@@ -234,7 +234,7 @@ class _PaymentViewState extends State<PaymentView> {
     if (!context.mounted) return;
 
     if (cancelled) {
-      // Back to the cart, which is still underneath this screen.
+      // Back to the order screen, which is still underneath this one.
       navigator.pop();
 
       // Re-check the stock before the cashier edits against it. The numbers
@@ -265,7 +265,7 @@ class _PaymentViewState extends State<PaymentView> {
     // The same 409 Batal gets, and it means the same thing: the sale is no
     // longer pending, so the server has already paid it or already cancelled
     // it. There is no order left to edit, so close the sale out instead of
-    // reopening the cart - editing a sale whose money is already in is how a
+    // keeping the order - editing a sale whose money is already in is how a
     // till ends the day short.
     if (payment.errorStatusCode == 409) {
       await _endSale(catalog, navigator, messenger, message);
@@ -281,9 +281,8 @@ class _PaymentViewState extends State<PaymentView> {
   /// The pop comes before the reload so a dead server cannot hold the cashier
   /// on this screen for the ten seconds the request takes to time out.
   ///
-  /// popUntil, not pop: the cart sits between this screen and the catalogue
-  /// so "Ubah pesanan" can return to it, and a finished sale must not land
-  /// the cashier on the cart it just emptied.
+  /// popUntil, not pop: a finished sale lands the cashier on the order screen,
+  /// the first route, whatever else may be stacked above it.
   Future<void> _endSale(
     CatalogViewModel catalog,
     NavigatorState navigator,
@@ -299,7 +298,7 @@ class _PaymentViewState extends State<PaymentView> {
     // when the grid is empty. Without this the cashier is returned to a
     // catalogue still showing PRE-SALE stock with nothing saying the numbers
     // can no longer be confirmed, and keeps selling against them. Same
-    // SnackBar, same reason as catalog_view.dart's _refresh().
+    // SnackBar, same reason as home_view.dart's _refresh().
     final failure = catalog.errorMessage;
     if (failure != null) {
       // Replace the outcome message rather than queueing behind it: a SnackBar

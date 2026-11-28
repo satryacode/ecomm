@@ -17,6 +17,9 @@ const double _panelWidth = 320;
 /// A window narrower than [minimumShellWidth] gets a message instead, and
 /// neither [content] nor [panel] is built. Their widget state is therefore
 /// lost, so anything that must survive a resize has to be held above the shell.
+///
+/// The [Scaffold] sits under the content column only. A SnackBar therefore
+/// appears there, whoever shows it, and never covers the foot of the panel.
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,
@@ -38,43 +41,44 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth < minimumShellWidth) {
-            return const _TooNarrow();
-          }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < minimumShellWidth) {
+          // Still a Scaffold: a SnackBar needs one to be shown on.
+          return const Scaffold(body: _TooNarrow());
+        }
 
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                key: const ValueKey('shell-sidebar'),
-                width: _sidebarWidth,
-                child: _Sidebar(
-                  section: section,
-                  onSection: onSection,
-                  cashierName: cashierName,
-                  onLogout: onLogout,
-                ),
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              key: const ValueKey('shell-sidebar'),
+              width: _sidebarWidth,
+              child: _Sidebar(
+                section: section,
+                onSection: onSection,
+                cashierName: cashierName,
+                onLogout: onLogout,
               ),
-              // There is no AppBar, so each column keeps clear of the status
-              // bar and the screen edges by itself.
-              Expanded(
-                child: SafeArea(left: false, right: false, child: content),
+            ),
+            // There is no AppBar, so each column keeps clear of the status
+            // bar and the screen edges by itself.
+            Expanded(
+              child: Scaffold(
+                body: SafeArea(left: false, right: false, child: content),
               ),
-              SizedBox(
-                key: const ValueKey('shell-panel'),
-                width: _panelWidth,
-                child: Material(
-                  color: AppColors.card,
-                  child: SafeArea(left: false, child: panel),
-                ),
+            ),
+            SizedBox(
+              key: const ValueKey('shell-panel'),
+              width: _panelWidth,
+              child: Material(
+                color: AppColors.card,
+                child: SafeArea(left: false, child: panel),
               ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

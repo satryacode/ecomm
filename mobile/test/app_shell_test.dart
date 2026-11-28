@@ -211,6 +211,25 @@ void main() {
     expect(find.text(_narrowMessage), findsNothing);
   });
 
+  // The panel ends in the total and Bayar, which a message must not hide.
+  testWidgets('a SnackBar appears under the content, not over the panel', (
+    tester,
+  ) async {
+    _setSurface(tester, 1280, 800);
+    await tester.pumpWidget(_app());
+
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .showSnackBar(const SnackBar(content: Text('pesan')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsOneWidget);
+    final snackBar = tester.getRect(find.byType(SnackBar));
+    expect(snackBar.left, 200);
+    expect(snackBar.right, 960);
+    expect(snackBar.bottom, 800);
+  });
+
   testWidgets('below 1024 only the message is built', (tester) async {
     _setSurface(tester, 1023, 800);
     var builds = 0;

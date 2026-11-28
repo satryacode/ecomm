@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:kantin_pos/models/transaction.dart';
 import 'package:kantin_pos/services/api_service.dart';
 import 'package:kantin_pos/viewmodels/auth_view_model.dart';
 import 'package:kantin_pos/viewmodels/catalog_view_model.dart';
-import 'package:kantin_pos/views/cart_view.dart';
-import 'package:kantin_pos/views/catalog_view.dart';
+import 'package:kantin_pos/views/home_view.dart';
 import 'package:kantin_pos/views/login_view.dart';
 import 'package:kantin_pos/views/payment_view.dart';
+import 'package:kantin_pos/views/widgets/menu_card.dart';
+import 'package:kantin_pos/views/widgets/order_panel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -79,21 +79,30 @@ final _cancelledJson = jsonEncode({
 /// migrate:fresh --seed under a running app.
 final _unauthenticatedJson = jsonEncode({'message': 'Unauthenticated.'});
 
-/// The sale the payment screen is opened for: created by the server, pending.
-const _pending = Transaction(
-  id: 8,
-  status: 'pending',
-  total: 23000,
-  paidAt: null,
-  items: [],
-);
+/// The server's answer to Bayar: the sale the payment screen is opened for.
+final _pendingJson = jsonEncode({
+  'data': {
+    'id': 8,
+    'status': 'pending',
+    'total': 23000,
+    'paid_at': null,
+    'items': [],
+  },
+});
 
+/// Bayar always creates the sale; [answer] decides everything else.
 ApiService _api(http.Response Function(String path) answer) {
-  return ApiService(client: MockClient((request) async => answer(request.url.path)));
+  return ApiService(client: MockClient((request) async {
+    final path = request.url.path;
+    if (request.method == 'POST' && path.endsWith('/transactions')) {
+      return http.Response(_pendingJson, 201, headers: _jsonHeaders);
+    }
+    return answer(path);
+  }));
 }
 
-/// main.dart's provider tree and its login/catalogue home swap, so a test can
-/// see the app fall back to the login screen.
+/// main.dart's provider tree and its login/order screen home swap, so a test
+/// can see the app fall back to the login screen.
 Widget _app(ApiService api, AuthViewModel auth, CatalogViewModel catalog) {
   return MultiProvider(
     providers: [
@@ -104,15 +113,15 @@ Widget _app(ApiService api, AuthViewModel auth, CatalogViewModel catalog) {
     child: MaterialApp(
       home: Consumer<AuthViewModel>(
         builder: (context, auth, _) =>
-            auth.isLoggedIn ? const CatalogView() : const LoginView(),
+            auth.isLoggedIn ? const HomeView() : const LoginView(),
       ),
     ),
   );
 }
 
-/// Logs in, puts one item in the cart, then builds the same route stack the
-/// real app has at the payment screen: catalogue, cart, payment. The cart in
-/// the middle is what "Ubah pesanan" pops back to.
+/// Logs in, taps Nasi Goreng [quantity] times and presses the order panel's
+/// Bayar, the way the cashier gets to the payment screen. The order screen
+/// stays underneath: that is what "Ubah pesanan" pops back to.
 Future<void> _openPayment(
   WidgetTester tester,
   ApiService api,
@@ -120,29 +129,33 @@ Future<void> _openPayment(
   CatalogViewModel catalog, {
   int quantity = 1,
 }) async {
+  // Wide enough for the three columns, and only 600 tall so the payment
+  // screen's three buttons are still exercised on a short window.
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1280, 600);
+  addTearDown(tester.view.reset);
+
   await auth.login('kasir', 'kasir123');
   await tester.pumpWidget(_app(api, auth, catalog));
   await tester.pumpAndSettle();
 
   for (var i = 0; i < quantity; i++) {
-    await tester.tap(find.text('Nasi Goreng'));
+    await tester.tap(find.widgetWithText(MenuCard, 'Nasi Goreng'));
     await tester.pumpAndSettle();
   }
   expect(catalog.cartItemCount, quantity);
 
-  final navigator = Navigator.of(tester.element(find.byType(CatalogView)));
-  navigator.push(MaterialPageRoute(builder: (_) => const CartView()));
-  await tester.pumpAndSettle();
-
-  navigator.push(
-    MaterialPageRoute(builder: (_) => const PaymentView(transaction: _pending)),
-  );
+  await tester.tap(_inPanel(find.text('Bayar')));
   await tester.pumpAndSettle();
   expect(find.byType(PaymentView), findsOneWidget);
 }
 
+Finder _inPanel(Finder finder) {
+  return find.descendant(of: find.byType(OrderPanel), matching: finder);
+}
+
 void main() {
-  testWidgets('Ubah pesanan returns to the cart with the order still in it',
+  testWidgets('Ubah pesanan returns to the order with its lines still in it',
       (tester) async {
     final api = _api((path) {
       if (path.endsWith('/login')) {
@@ -169,7 +182,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PaymentView), findsNothing);
-    expect(find.byType(CartView), findsOneWidget);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Rp10.000 × 1  =  Rp10.000')), findsOneWidget);
     expect(catalog.cartItemCount, 1);
   });
 
@@ -206,11 +220,12 @@ void main() {
     // This is the "re-check the stock" half of the button. Without the
     // reload the cashier would edit an order against the stale numbers the
     // catalogue was holding, and only find out at Selesai.
-    expect(find.byType(CartView), findsOneWidget);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Rp10.000 × 1  =  Rp10.000')), findsOneWidget);
     expect(catalog.cartItemCount, 1);
   });
 
-  testWidgets('a 409 on Ubah pesanan closes the sale, it does not reopen the cart',
+  testWidgets('a 409 on Ubah pesanan closes the sale, it does not keep the order',
       (tester) async {
     final api = _api((path) {
       if (path.endsWith('/login')) {
@@ -236,9 +251,9 @@ void main() {
     await tester.tap(find.text('Ubah pesanan'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(CartView), findsNothing);
     expect(find.byType(PaymentView), findsNothing);
-    expect(find.byType(CatalogView), findsOneWidget);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
     expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
     expect(catalog.cartItemCount, 0);
   });
@@ -268,7 +283,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PaymentView), findsNothing);
-    expect(find.byType(CartView), findsNothing);
+    expect(find.byType(HomeView), findsNothing);
     expect(find.byType(LoginView), findsOneWidget);
     expect(auth.isLoggedIn, isFalse);
     expect(api.token, isNull);
@@ -294,7 +309,7 @@ void main() {
     await _openPayment(tester, api, auth, catalog);
 
     // The cancel never landed, so the sale may well still be `pending` on the
-    // server. Going back to the cart would strand it AND let the cashier ring
+    // server. Going back to the order would strand it AND let the cashier ring
     // a second sale for the same food. Only a 409 - which can only mean the
     // sale is already over - may leave this screen.
     await tester.tap(find.text('Ubah pesanan'));
@@ -305,7 +320,7 @@ void main() {
     expect(catalog.cartItemCount, 1);
   });
 
-  testWidgets('a 409 on Batal ends the sale and returns to the catalogue',
+  testWidgets('a 409 on Batal ends the sale and returns to the order screen',
       (tester) async {
     final api = _api((path) {
       if (path.endsWith('/login')) {
@@ -332,7 +347,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PaymentView), findsNothing);
-    expect(find.byType(CatalogView), findsOneWidget);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
     expect(find.text('Transaksi ini sudah selesai dibayar.'), findsOneWidget);
     expect(catalog.cartItemCount, 0);
   });
@@ -369,7 +385,9 @@ void main() {
     // Back on the catalogue, which is still showing pre-sale stock. The
     // cashier has to be told, or they keep selling against numbers the app
     // can no longer confirm.
-    expect(find.byType(CatalogView), findsOneWidget);
+    expect(find.byType(HomeView), findsOneWidget);
+    expect(_inPanel(find.text('Keranjang masih kosong.')), findsOneWidget);
+    expect(catalog.cartItemCount, 0);
     // Both facts in one SnackBar. Showing only the failure would leave the
     // cashier unsure whether the sale went through; showing only the outcome
     // is the bug this test exists for.

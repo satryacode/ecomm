@@ -93,9 +93,5 @@ ThemeData buildAppTheme() {
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: AppColors.text,
     ),
-    tabBarTheme: const TabBarThemeData(
-      labelColor: AppColors.text,
-      indicatorColor: AppColors.text,
-    ),
   );
 }
