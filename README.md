@@ -60,17 +60,33 @@ This is a shared local teaching account. It is not for production.
 
 The sample transactions are dated relative to the day you seed (today, yesterday, 2 and 3 days ago), so the history screen's default "today" view is never empty. They are all `paid` with `paid_at` set. They deliberately do **not** reduce menu stock: the stock numbers in the seeder are already the current stock, so this is not a bug.
 
-To reset everything to this seeded state: `"C:/xampp/php/php.exe" artisan migrate:fresh --seed` (from `backend/`).
+To reset everything to this seeded state: `"C:/xampp/php/php.exe" artisan migrate:fresh --seed` (from `backend/`). This erases every sale you have recorded.
 
-## After pulling: run `migrate:fresh --seed`
+## After pulling: run `migrate`
 
-Whenever you pull new commits, run this from `backend/`:
+**Jalankan `php artisan migrate`, bukan `migrate:fresh`.** Use XAMPP's PHP, as everywhere in this README, from `backend/`:
 
 ```bash
-"C:/xampp/php/php.exe" artisan migrate:fresh --seed
+"C:/xampp/php/php.exe" artisan migrate
 ```
 
-Several migrations were amended in place during development instead of being added as new ones. A database created from an older checkout silently lacks the unique index on `transaction_items (transaction_id, menu_item_id)`, and plain `artisan migrate` reports "Nothing to migrate" because those migrations are already recorded as run. `migrate:fresh --seed` drops every table and rebuilds it, so it is the only safe way to catch up. It also resets stock and the sample transactions to their seeded values.
+`migrate` runs only the migrations your database has not run yet, and keeps your data. Two of them bring an existing database up to date for the menu photos: one adds the `menu_items.image` column, and one fills it in by item name and renames `Yakult` to `Minuman Yogurt`. Neither touches `transactions` or `transaction_items`. Sales recorded before the rename show the new name too, because a sale stores the price of each line but reads the name from `menu_items`.
+
+Do not run `db:seed` again on a database that is already filled: the menu seeder would add all 22 items a second time.
+
+**One exception, for very old databases.** Early in development some migrations were amended in place instead of being added as new ones. A database created before such a change silently lacks the unique index on `transaction_items (transaction_id, menu_item_id)`, and `migrate` cannot add it, because it has that migration recorded as already run. To check:
+
+```bash
+"C:/xampp/mysql/bin/mysql.exe" -u root ecomm -e "SHOW INDEX FROM transaction_items;"
+```
+
+A healthy database lists an index with `Non_unique` 0 that covers `transaction_id` and `menu_item_id`. Without it, the way to catch up is `"C:/xampp/php/php.exe" artisan migrate:fresh --seed`, which **drops every table**: all recorded sales are lost, and stock returns to its seeded values.
+
+## Menu photos
+
+21 of the 22 seeded items have a photo. Susu Kotak has none on purpose, and its card shows a "no photo" placeholder. The files are in `backend/public/images/menu/`. They come from Wikimedia Commons, and `backend/database/seeders/FOTO-SUMBER.md` credits each one (item, file, Commons title, author, license, file page).
+
+A photo travels like this. The database stores only the file name (`menu_items.image`, null for no photo). The API turns it into a full address, `image_url`, using the host of the incoming request, so a tablet that reaches the server by the PC's LAN IP is given photo addresses on that same IP. The app uses the address it is given: it never builds one, and no menu photo is bundled with the app. When a photo cannot be loaded, the card shows the same placeholder and keeps working.
 
 ## Flutter app setup (`mobile/`)
 
@@ -100,11 +116,11 @@ The app is written in Flutter, Google's toolkit for building apps in the Dart la
    ```bash
    flutter run -d chrome
    ```
-   Log in as `kasir` / `kasir123`. You should see the 22 menu items.
+   Log in as `kasir` / `kasir123`. You should see the menu: 12 items under Makanan and 10 under Minuman. Make the Chrome window at least 1024 pixels wide (see **The screens** below).
 
 Running on Android additionally needs a JDK and the Android SDK. They are deliberately **not** installed yet; Chrome is enough for everything in this README. Install them only when you want the emulator or a real tablet.
 
-To run the app's automated tests (66 tests in `mobile/test/`, no server needed) and the style checker:
+To run the app's automated tests (220 tests in `mobile/test/`, no server needed) and the style checker:
 
 ```bash
 flutter test
@@ -115,7 +131,27 @@ flutter analyze
 
 - **Import `material_ui`, not `flutter/material.dart`.** Flutter 3.50 moved its Material design library into a separate package, `package:material_ui/material_ui.dart`. It is a real dependency, listed in `mobile/pubspec.yaml`, and every file that draws UI imports it. Models, services and view models import no UI library at all, because of the layer rule in the folder map below: if a view model ever needs a `material_ui` import, a widget has leaked into layer 3. The old `package:flutter/material.dart` still compiles, but it is marked deprecated, so `flutter analyze` reports `deprecated_member_use`. Older tutorials, and AI assistants trained on them, will tell you to type the old import: change it to the new one.
 - **The dependency list is deliberately tiny:** `flutter`, `material_ui`, `provider`, `http`, and nothing else. State management is `provider` plus Flutter's built-in `ChangeNotifier` (a base class meaning "I changed, tell my listeners"; every view model here extends it); HTTP is the plain `http` package. There is no code generation, no `freezed`, no `dio`, no `get_it`. This is on purpose, so you can read every line of the app.
+- **The app is laid out for a tablet held sideways.** A window narrower than 1024 logical pixels shows a message asking you to widen it, not a squeezed screen. That is deliberate.
 - **The login lives in memory only.** The token is kept in a variable inside `ApiService` for as long as the app is running. There is no `shared_preferences` and no saved login, so reloading the browser tab (or restarting the app) means logging in again. This is a deliberate scope decision for a teaching project, not a bug.
+
+## The screens
+
+There are three: login, the working screen, and payment.
+
+**The working screen** is three columns, designed for 1280×800:
+
+| Column | Width | In Katalog | In Riwayat |
+|---|---|---|---|
+| Sidebar | 200 | "Kasir Kantin", Katalog, Riwayat, the cashier's name, Keluar | the same |
+| Content | the rest | Makanan / Minuman picker, Muat ulang, the grid of photo cards | date arrows, Total Pemasukan, Jumlah Transaksi, the list of sales |
+| Right panel | 320 | **Pesanan**: the order, its total and Bayar | the chosen sale in full |
+
+- The order panel is always on screen in Katalog, so there is no separate cart screen. Tapping a card adds one, and the card then carries a badge with the quantity. The lines of a long order scroll inside the panel while the total and Bayar stay put.
+- A card with 5 or fewer left shows its stock in the warning colour. A sold-out card is tinted, says "Habis" and cannot be tapped.
+- Each visit to Riwayat starts on today with no sale chosen. Pressing Back on Riwayat returns to Katalog.
+- Below 1024 logical pixels the three columns are replaced by one message. Widen the window again and the order, the section, the chosen category, and Riwayat's date and sale are still there.
+
+**The payment screen** covers the whole window: the QR on the left, facing the student; on the right, for the cashier, the countdown, the total, the order lines and the buttons. In a window narrower than 1024 the two halves stack and the page scrolls instead, so the buttons stay reachable.
 
 ## What is in `mobile/lib`
 
@@ -123,14 +159,18 @@ The app has four layers. Each one has a single job, and each one is **forbidden*
 
 ```text
 mobile/lib/
-  main.dart                  Starts the app, creates the shared objects (ApiService and the
-                             view models) and decides: logged in -> catalogue, else -> login.
+  main.dart                  Starts the app, creates the shared objects (ApiService, the login
+                             and catalogue view models) and decides: logged in -> the working
+                             screen, else -> login.
   config.dart                The ONLY place the API address (baseUrl) is written.
   format.dart                Small display helpers: rupiah ("Rp23.000"), dates, times.
+  theme/
+    app_theme.dart           The colours and shapes of the app. The ONLY place a hex colour
+                             is written.
 
   models/                    LAYER 1: plain data. One class per kind of JSON the server sends.
                              Forbidden: HTTP, screens, state.
-    menu_item.dart           One menu item: id, name, category, price, stock.
+    menu_item.dart           One menu item: id, name, category, price, stock, imageUrl.
     cart_line.dart           One row of the cart: a menu item and a quantity (never sent by
                              the server).
     transaction.dart         One sale: id, status, total, paid_at and its items.
@@ -138,7 +178,7 @@ mobile/lib/
     daily_summary.dart       The history payload: one day's income, count and sales.
 
   services/                  LAYER 2: talking to the server.
-                             Forbidden: screens, state. The ONLY place HTTP is allowed.
+                             Forbidden: screens, state. The ONLY place that calls the API.
     api_service.dart         One method per endpoint. Adds the token. Turns every failure
                              into an ApiException.
     api_exception.dart       An error whose message is already a sentence the cashier can read.
@@ -147,26 +187,31 @@ mobile/lib/
                              Forbidden: widgets, HTTP (they call ApiService instead).
     auth_view_model.dart     Login / logout state.
     catalog_view_model.dart  The menu, the cart, and checkout().
-    payment_view_model.dart  One pending sale, finished by complete() or cancel().
-    history_view_model.dart  The selected date and that day's summary.
+    payment_view_model.dart  One pending sale, finished by complete() or cancel(), and its
+                             60-second countdown.
+    history_view_model.dart  The selected date, that day's summary and the chosen sale.
 
   views/                     LAYER 4: what the cashier sees and touches.
-                             Forbidden: business rules, HTTP, URLs. A view only shows state
-                             and calls view model methods.
+                             Forbidden: business rules, API calls, building URLs. A view
+                             shows state and calls view model methods.
     login_view.dart          The login form.
-    catalog_view.dart        The menu grid, with the cart bar at the bottom.
-    cart_view.dart           The cart and the Bayar button.
-    payment_view.dart        The QR code, with Selesai, Ubah pesanan and Batal.
-    history_view.dart        Closing-time report for one date.
+    home_view.dart           The working screen: switches between Katalog and Riwayat, and
+                             carries out Bayar.
+    payment_view.dart        The QR code and countdown, with Selesai, Ubah pesanan and Batal.
     widgets/
+      app_shell.dart                  The three columns and the sidebar; the narrow-window
+                                      message.
+      catalog_pane.dart               Katalog's content: category picker, Muat ulang, grid.
+      order_panel.dart                Katalog's right panel: the order, the total and Bayar.
       menu_card.dart                  One tile in the menu grid.
-      cart_bar.dart                   The strip showing item count and total.
-      transaction_detail_sheet.dart   One sale in full, opened from the history list.
+      menu_image.dart                 A card's photo, or its placeholder.
+      history_pane.dart               Riwayat's content: date, summary, list of sales.
+      transaction_detail_panel.dart   Riwayat's right panel: one sale in full.
 ```
 
-The three rules, one line each: **no HTTP outside `services/`**, **no business rules in `views/`**, **no server address outside `config.dart`**. (The endpoint *paths* — `/transactions`, `/menu-items` — do live in `api_service.dart`, next to the method that calls each one; it is the address of the server that has exactly one home. The money rule goes one step further: the *total* is decided by the server, not by the app. See the trace below.)
+The three rules, one line each: **no API calls outside `services/`**, **no business rules in `views/`**, **no server address outside `config.dart`**. (The one other thing that goes over the network is a photo: `Image.network` in `menu_image.dart` fetches the `image_url` it was handed. And the endpoint *paths* — `/transactions`, `/menu-items` — do live in `api_service.dart`, next to the method that calls each one; it is the address of the server that has exactly one home. The money rule goes one step further: the *total* is decided by the server, not by the app. See the trace below.)
 
-The one asset is `mobile/assets/qr_dummy.png`, the QR picture shown on the payment screen. Tests are in `mobile/test/` (10 files).
+The one asset is `mobile/assets/qr_dummy.png`, the QR picture shown on the payment screen. Tests are in `mobile/test/` (17 files).
 
 ## Following one request: the press of Bayar
 
@@ -175,14 +220,16 @@ This is the most useful page in the project. Read it with the files open: every 
 ```text
  THE APP (Flutter / Dart)
  ------------------------------------------------------------------------------------------
- [1] mobile/lib/views/cart_view.dart
-     _PayBar -> _pay()             The cashier presses "Bayar". _PayBar is the bottom bar
-          |                        widget inside cart_view.dart, not a file of its own.
+ [1] mobile/lib/views/widgets/order_panel.dart
+     OrderPanel                    The cashier presses "Bayar". The panel only calls onPay,
+          |                        which the screen around it supplied:
+          |                        mobile/lib/views/home_view.dart, _HomeViewState._pay()
           |
           v
  [2] mobile/lib/viewmodels/catalog_view_model.dart
      CatalogViewModel.checkout()   Refuses an empty cart or a double press. Sets isSubmitting
           |                        = true, then notifyListeners() so the button shows a spinner.
+          |                        While it is true the order is locked (see below).
           v
  [3] mobile/lib/services/api_service.dart
      ApiService.createTransaction(lines)
@@ -247,19 +294,23 @@ This is the most useful page in the project. Read it with the files open: every 
           |                        changed, rebuild". Here that turns the spinner back into the
           |                        word "Bayar". It does not open another screen (see [1]).
           v
- [1] _PayBar -> _pay()             Receives the Transaction and calls
+ [1] _HomeViewState._pay()         Receives the Transaction and calls
           |                        navigator.push(PaymentView(transaction: ...)).
           |                        Moving to another screen is an explicit Navigator call,
           |                        not something notifyListeners() does.
-          |                        push, not pushReplacement: the cart stays underneath so
-          |                        "Ubah pesanan" can come back to it.
+          |                        push, not pushReplacement: the order screen stays
+          |                        underneath so "Ubah pesanan" can come back to it.
+          |                        (No Transaction, only an error: a SnackBar says why.)
           v
  [8] mobile/lib/views/payment_view.dart
-     PaymentView                   Creates its own PaymentViewModel around the Transaction,
-                                   draws the total from the server (formatRupiah) and the QR
+     PaymentView                   Creates its own PaymentViewModel around the Transaction and
+                                   starts its 60-second countdown. Draws the total and the
+                                   order lines from the server (formatRupiah) and the QR
                                    picture assets/qr_dummy.png. Three buttons: Selesai,
                                    Ubah pesanan, Batal.
 ```
+
+**The order is locked while Bayar is in flight.** The sale already sent holds the order as it was, and finishing a sale empties the whole cart, so an item added in that moment would be dropped without being charged. Until the server answers, `addToCart()`, `increase()` and `decrease()` do nothing, and `HomeView` ignores a switch to Riwayat.
 
 Three places where students most often get lost:
 
@@ -280,8 +331,9 @@ Three places where students most often get lost:
           v
  [2] mobile/lib/viewmodels/payment_view_model.dart
      PaymentViewModel.complete() -> _submit()
-          |                        One isSubmitting flag guards both buttons. notifyListeners()
-          |                        shows the spinner on Selesai.
+          |                        Stops the countdown for good. One isSubmitting flag guards
+          |                        every button. notifyListeners() shows the spinner on
+          |                        Selesai.
           v
  [3] mobile/lib/services/api_service.dart
      ApiService.completeTransaction(id)
@@ -332,7 +384,7 @@ Three places where students most often get lost:
           |                        notifyListeners(). complete() returns true.
           v
  [1] PaymentView._complete()       true  -> _endSale(): navigator.popUntil() back to the
-                                            catalogue with a "Transaksi selesai." snackbar, then
+                                            order screen with a "Transaksi selesai." snackbar, then
                                             catalog.finishSale() (clears the cart and reloads
                                             the menu with GET /menu-items, so the smaller stock
                                             shows). A failed reload gets its own snackbar.
@@ -355,7 +407,7 @@ The student says "add one more" when the QR is already on screen, or the cashier
 | Transaction on the server | `failed`, kept | `failed`, kept |
 | Stock | untouched | untouched |
 | The cart | emptied | **kept** |
-| Where the cashier lands | catalogue | **the cart** |
+| Where the cashier lands | the order screen, with an empty order | the order screen, **with the order still in it** |
 | Stock re-read first | yes (`finishSale`) | yes (`loadMenuItems`) |
 
 That is worth sitting with for a moment, because it is the clearest example in the project of a rule the spec insists on: **the server owns what is true, the app owns what the cashier sees.** One HTTP call, two behaviours, no new endpoint.
@@ -364,8 +416,8 @@ Pressing Bayar again creates a **new** transaction with a **new id**. A sale is 
 
 Two consequences worth knowing:
 
-- **The stock is re-read before the cashier edits.** `loadMenuItems()` runs `_syncCartWithStock()`, which re-points every cart line at the fresh menu row and clamps any quantity that is now above stock. So if someone sold the kitchen down while this sale sat on the QR screen, the order shrinks to what can actually be filled — and the cashier sees that on the cart screen, instead of finding out at Selesai.
-- **Every press leaves a `failed` row.** Edit three times and the day's data holds three `failed` rows and one `paid`. So `failed` no longer means only "the student did not pay"; it also means "the cashier fixed the order". That is a deliberate trade the project owner made — a noisy trail beats an order change that was never recorded. Remember it when tracing a till difference. (`failed` rows never appear in Riwayat, so the history screen is unaffected.)
+- **The stock is re-read before the cashier edits.** `loadMenuItems()` runs `_syncCartWithStock()`, which re-points every cart line at the fresh menu row and clamps any quantity that is now above stock. So if someone sold the kitchen down while this sale sat on the QR screen, the order shrinks to what can actually be filled — and the cashier sees that in the order panel, instead of finding out at Selesai.
+- **Every press leaves a `failed` row.** Edit three times and the day's data holds three `failed` rows and one `paid`. So `failed` no longer means only "the student did not pay"; it also means "the cashier fixed the order", or "the payment time ran out" (next section). That is a deliberate trade the project owner made — a noisy trail beats an order change that was never recorded. Remember it when tracing a till difference. (`failed` rows never appear in Riwayat, so the history screen is unaffected.)
 
 Two failures are handled differently from the normal path, both for the same reason — there is no back button here, so a button that does nothing would trap the cashier:
 
@@ -373,6 +425,20 @@ Two failures are handled differently from the normal path, both for the same rea
 - **401** means the token is dead, so the app returns to the login screen.
 
 Any other failure — a 500, a dead network — may well have left the sale `pending`, so the screen stays put and the cashier can try again.
+
+## The 60-second countdown
+
+The payment screen gives a sale 60 seconds, shown as `MM:SS` above a bar that empties. Below 15 seconds both turn to the warning colour. The clock lives in `PaymentViewModel` (`startCountdown()`, `countdownSeconds`), and is cancelled when the screen goes away.
+
+**The cashier's first action stops it for good.** Pressing Selesai, Ubah pesanan or Batal stops the clock before the request is sent, and it never starts again on that screen, even if the request fails. Otherwise a Selesai pressed at the last second could be followed by the clock cancelling a sale that had just been paid.
+
+**If nobody presses anything, the sale is cancelled** — never counted as paid. The app does what Ubah pesanan does: `POST /transactions/{id}/cancel`, back to the order screen with the cart **kept**, the stock re-read, and the message "Waktu pembayaran habis. Pesanan masih tersimpan." Pressing Bayar again creates a new transaction.
+
+**If that cancel fails** (a 500, a dead network), the sale may still be `pending`, so the app does not claim it was cancelled. It stays on the payment screen at `00:00`, disables Selesai, and shows **Coba lagi** to send the cancel again. Ubah pesanan and Batal still work.
+
+Two answers are treated as they are for Ubah pesanan. A **401** returns to the login screen. A **409** means the sale is no longer `pending`, so it is closed out: **the cart is emptied** and the server's sentence is shown. That also happens if an earlier cancel reached the server but its answer was lost on the way back: Coba lagi is then answered with 409, and the order has to be entered again.
+
+The clock counts the ticks of a one-second timer, not the time of day, so if the device or browser holds the timer back, the 60 seconds last longer.
 
 ## API reference
 
@@ -454,7 +520,7 @@ curl http://127.0.0.1:8000/api/menu-items \
 
 ### GET /menu-items
 
-Token required. Returns all 22 items; `category` is `food` or `drink`. The list is shortened here.
+Token required. Returns all 22 items; `category` is `food` or `drink`, and `image_url` is the full address of the photo, on the host the request was sent to, or `null` for an item without one. The list is shortened here. (`image_url` is newer than this capture: its values below were added by hand, following `MenuItemResource`.)
 
 ```bash
 curl http://127.0.0.1:8000/api/menu-items \
@@ -464,9 +530,12 @@ curl http://127.0.0.1:8000/api/menu-items \
 ```json
 // 200 OK
 {"data":[
-  {"id":1,"name":"Nasi Goreng","category":"food","price":10000,"stock":15},
-  {"id":2,"name":"Nasi Ayam Geprek","category":"food","price":13000,"stock":12},
-  {"id":3,"name":"Mie Ayam","category":"food","price":12000,"stock":10},
+  {"id":1,"name":"Nasi Goreng","category":"food","price":10000,"stock":15,
+   "image_url":"http://127.0.0.1:8000/images/menu/nasi-goreng.jpg"},
+  {"id":2,"name":"Nasi Ayam Geprek","category":"food","price":13000,"stock":12,
+   "image_url":"http://127.0.0.1:8000/images/menu/nasi-ayam-geprek.jpg"},
+  {"id":3,"name":"Mie Ayam","category":"food","price":12000,"stock":10,
+   "image_url":"http://127.0.0.1:8000/images/menu/mie-ayam.jpg"},
   ...
 ]}
 ```
@@ -587,7 +656,7 @@ The `errors` entries are fully Indonesian and safe to show to a cashier; the `(a
 
 ## Seeing the sold-out state ("Habis")
 
-Every one of the 22 seeded items has stock above zero, so the catalogue's greyed-out "Habis" state is not visible out of the box. To reach it, either:
+Every one of the 22 seeded items has stock above zero, so the catalogue's sold-out "Habis" card is not visible out of the box. To reach it, either:
 
 - sell an item out through the API: create and complete transactions until its `stock` hits 0 (for example Soto Ayam, id 5, starts at 8), or
 - set one item's stock to 0 directly:
@@ -595,11 +664,13 @@ Every one of the 22 seeded items has stock above zero, so the catalogue's greyed
   "C:/xampp/mysql/bin/mysql.exe" -u root ecomm -e "UPDATE menu_items SET stock = 0 WHERE id = 5;"
   ```
 
-Run `migrate:fresh --seed` to restore the original stock.
+Then press Muat ulang in the app. `migrate:fresh --seed` restores the original stock, and erases every recorded sale.
 
 ## Replacing the QR image
 
 The payment screen shows `mobile/assets/qr_dummy.png`, a placeholder. Before real use, replace that file with the canteen's real QRIS image under the **same name**, then stop and restart `flutter run` (assets are bundled at **build** time, so a hot reload will not pick up a new file — the running app is still serving the bundle it was built with).
+
+Crop the picture to a **square** around the code first. The screen draws it in a square box, so a tall QRIS poster is shrunk to fit, with empty space at the sides and a smaller code for the student to scan.
 
 ## Stock numbers versus sample sales
 

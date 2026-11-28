@@ -101,25 +101,34 @@ Nilainya sebagai bahan ajar: inilah tempat mahasiswa pertama kali melihat
 request bertemu respons, token disimpan, dan token itu dipakai lagi di
 request berikutnya.
 
-### 6.2 Katalog dan keranjang (layar utama)
+### 6.2 Katalog dan pesanan (layar utama)
 
-Tata letak yang dipilih (dari tiga opsi wireframe, pemilik proyek memilih
-opsi A, di tablet):
+> Catatan revisi (28 November 2026, mengikuti `2026-11-18-kantin-pos-skin-foto-design.md` §5
+> dan §7): versi sebelumnya memilih grid selebar layar tanpa foto menu, bar
+> keranjang yang menempel di bawah, dan **halaman keranjang tersendiri**.
+> Halaman keranjang itu dihapus: panel pesanan selalu terlihat di samping
+> katalog. Bar keranjang ikut hilang, dan kartu menu sekarang berfoto.
 
-- Grid kartu menu memakai seluruh layar. Karena tablet, grid lega — 3–4
-  kolom.
-- Tab di atas memisahkan **Makanan** dan **Minuman**.
-- Tiap kartu menampilkan nama, harga, dan **stok sisa**. **Tanpa foto
-  menu** — wireframe yang dipilih memang menggambar kotak gambar, tapi itu
-  hiasan sketsa saya. Foto berarti kolom gambar, 22 berkas gambar,
-  Laravel menyajikan `storage/`, dan Flutter butuh pemuatan gambar
-  jaringan beserta state placeholder/gagal: banyak kode yang tidak
-  mengajarkan apa pun soal jalur FE–BE, persis anti-goal "fitur
-  menumpuk". Keputusan saya, gampang dicabut kalau kamu mau fotonya ada.
-- **Bar keranjang menempel di bawah**, selalu kelihatan, berisi jumlah
-  item dan total harga berjalan.
-- Tap bar keranjang → **halaman keranjang tersendiri** berisi rincian
-  item, pengubah jumlah, dan tombol bayar.
+Satu layar tiga kolom untuk tablet landscape (acuan 1280×800):
+
+- **Sidebar** (200 px): merek, Katalog, Riwayat, nama kasir, Keluar.
+- **Katalog** (sisa lebar): pemilih **Makanan** / **Minuman** (*segmented
+  control*), tombol muat ulang, dan grid kartu menu. Jumlah kolom mengikuti
+  lebar jendela, empat pada lebar acuan.
+- Tiap kartu menampilkan foto, nama, harga, dan **stok sisa**. Stok 5 atau
+  kurang diberi warna peringatan. Kartu yang sudah dipesan diberi lencana
+  jumlah. Item tanpa foto memakai gambar pengganti.
+- **Panel pesanan** (320 px), selalu terlihat: rincian item, pengubah
+  jumlah, total, dan tombol **Bayar**. Daftar yang panjang digulir di dalam
+  panel; total dan Bayar tetap di tempat.
+
+Selama permintaan Bayar masih berjalan, **pesanan terkunci**: tambah dan
+kurang tidak berpengaruh, dan sidebar tidak berpindah ke Riwayat. Pesanan
+yang sudah terkirim tidak memuat perubahan susulan, padahal Selesai
+mengosongkan seluruh keranjang.
+
+Di bawah lebar 1024 piksel logis, ketiga kolom diganti satu pesan yang
+meminta jendela diperbesar. Isi keranjang tidak hilang.
 
 ### 6.3 Aturan stok
 
@@ -134,7 +143,13 @@ Stok membatasi secara keras:
 
 ### 6.4 Pembayaran
 
-1. Kasir tekan **Bayar** di halaman keranjang.
+> Catatan revisi (28 November 2026, mengikuti `2026-11-18-kantin-pos-skin-foto-design.md` §6):
+> ditambahkan **kedaluwarsa 60 detik** beserta akibatnya (di bawah), dan
+> sebutan "halaman/layar keranjang" diganti menjadi panel pesanan di layar
+> utama. Ketiga tombol tidak berubah perilakunya; Selesai kini berada di
+> baris sendiri di atas Ubah pesanan dan Batal.
+
+1. Kasir tekan **Bayar** di panel pesanan.
 2. Transaksi dibuat di server dengan status **menunggu bayar**.
    **Stok belum dipotong pada tahap ini.**
 3. Aplikasi menampilkan layar pembayaran: **gambar QR statis yang sama
@@ -151,7 +166,7 @@ Stok membatasi secara keras:
      katalog.
    - **Ubah pesanan** → transaksi jadi **gagal** (sama seperti Batal, dan
      tetap tercatat), tapi **keranjang TIDAK dikosongkan** dan kasir
-     dibawa kembali ke layar keranjang, dengan **stok disegarkan dulu dari
+     dibawa kembali ke layar pesanan, dengan **stok disegarkan dari
      server** supaya jumlah yang diubah diuji terhadap stok yang benar.
      Menekan Bayar lagi membuat **transaksi baru dengan id baru**. Dipakai
      saat kasir salah input jumlah, atau siswa bilang mau tambah satu
@@ -173,6 +188,31 @@ Stok membatasi secara keras:
    Keputusan pemilik proyek, diambil sadar: lebih baik jejaknya ramai
    daripada ada perubahan pesanan yang tidak tercatat sama sekali.
 
+**Kedaluwarsa 60 detik.** Halaman pembayaran menampilkan hitung mundur
+`MM:SS` dengan bilah kemajuan, mulai saat halaman itu terbuka. Di bawah 15
+detik warnanya berubah jadi warna peringatan.
+
+- **Tindakan pertama kasir** (Selesai, Ubah pesanan, atau Batal) mematikan
+  jam untuk seterusnya, juga kalau permintaannya gagal. Tanpa ini jam bisa
+  membatalkan transaksi yang baru saja dilunasi.
+- Jam mencapai nol tanpa ada tombol ditekan: transaksi **dibatalkan**
+  (`gagal`), kasir kembali ke layar pesanan dengan **keranjang utuh**, stok
+  disegarkan, dan muncul pesan "Waktu pembayaran habis. Pesanan masih
+  tersimpan." Bayar lagi membuat transaksi dengan id baru.
+- Pembatalan oleh jam **gagal** (server mati, galat 500): aplikasi tetap di
+  halaman pembayaran pada 00:00, tombol Selesai dinonaktifkan, dan muncul
+  **Coba lagi** untuk mengulang pembatalan. Ubah pesanan dan Batal tetap
+  bisa ditekan.
+- Jawaban **401** mengakhiri sesi. Jawaban **409** (transaksi sudah tidak
+  `menunggu bayar`) diperlakukan sama seperti pada Ubah pesanan: penjualan
+  ditutup, **keranjang dikosongkan**, dan pesan server ditampilkan. Ini
+  termasuk kasus pembatalan sebelumnya sudah sampai ke server tapi
+  jawabannya hilang di jalan.
+
+**Akibatnya:** sekarang ada **tiga** hal yang melahirkan baris `gagal` —
+Batal, Ubah pesanan, dan waktu habis. Itu harus diingat saat menelusuri
+selisih uang.
+
 Siklus status transaksi: `menunggu bayar` → `berhasil` **atau** `gagal`.
 Stok hanya berubah pada transisi ke `berhasil`.
 
@@ -182,7 +222,7 @@ mengubah database langsung): server menolak, transaksi **tetap
 `menunggu bayar`**, stok tidak disentuh. Kasir melihat dialog yang bisa
 dibaca orang biasa yang menyebut menu dan stok sebenarnya, dan katalognya
 disegarkan. Dari situ kasir bisa menekan **Batal**, atau **Ubah pesanan**
-untuk kembali ke keranjang dan memperbaiki jumlah — itulah tombol yang
+untuk kembali ke layar pesanan dan memperbaiki jumlah — itulah tombol yang
 melayani jalur ini. Transaksi tidak pernah dipenuhi sebagian.
 Keputusan saya. Dengan satu kasir tunggal jalur ini praktis tidak
 terjadi, tapi aturannya harus ada supaya stok tidak mungkin minus — dan
@@ -192,9 +232,10 @@ Flutter cuma kenyamanan.
 **Keluar dari layar pembayaran:** **tidak ada tombol kembali dan tidak ada
 gestur kembali.** Jalan keluarnya hanya tiga tombol di atas — Selesai,
 Ubah pesanan, Batal — dan ketiganya memberi tahu server lebih dulu, supaya
-tidak ada baris `menunggu bayar` yang ditinggalkan tanpa sengaja. Khusus
-Ubah pesanan, layar keranjang memang masih ada di bawah layar ini, tapi
-satu-satunya cara mencapainya tetap tombol itu.
+tidak ada baris `menunggu bayar` yang ditinggalkan tanpa sengaja. Selain
+tombol, hanya hitung mundur yang habis yang menutup halaman ini, dan ia pun
+membatalkan transaksi lebih dulu. Layar pesanan memang masih ada di bawah
+halaman ini, tapi gestur kembali tidak bisa mencapainya.
 
 > Catatan revisi: versi pertama spec ini menulis "Batal adalah
 > satu-satunya jalan keluar" di paragraf ini, sementara paragraf tentang
@@ -211,13 +252,25 @@ adalah mesin yang mengajarkan nol soal integrasi FE–BE.
 
 ### 6.5 Riwayat
 
+> Catatan revisi (28 November 2026, mengikuti `2026-11-18-kantin-pos-skin-foto-design.md` §7.6):
+> detail transaksi pindah dari *bottom sheet* ke **panel kanan**, supaya
+> daftar dan rinciannya terlihat bersamaan. Riwayat kini isi layar utama,
+> bukan halaman terpisah.
+
 Dipakai sore hari saat tutup kantin. Tata letak yang dipilih (dari dua
 opsi, pemilik proyek memilih opsi A — "biar simpel"):
 
-- **Satu tanggal saja**, bukan rentang. Pemilih tanggal dengan panah
-  kiri/kanan untuk pindah hari, default hari ini.
-- **Ringkasan di atas:** total pemasukan hari itu dan jumlah transaksi.
+- Memakai kerangka tiga kolom yang sama dengan §6.2: sidebar tetap, daftar
+  di tengah, rincian di panel kanan.
+- **Satu tanggal saja**, bukan rentang. Pemilih tanggal di kanan atas dengan
+  panah kiri/kanan untuk pindah hari. Setiap kali Riwayat dibuka, tanggalnya
+  hari ini.
+- **Ringkasan di atas**, dua kotak: total pemasukan hari itu dan jumlah
+  transaksi.
 - **Daftar transaksi** hari itu di bawah ringkasan.
+- Ketuk satu baris → **rinciannya tampil di panel kanan** dan barisnya
+  ditandai. Pindah tanggal mengosongkan pilihan.
+- Tombol/gestur kembali di Riwayat membawa kasir ke Katalog.
 - Daftar **hanya memuat transaksi berhasil.** Yang gagal tersimpan di
   database tapi tidak ditampilkan di layar ini, dan tidak dihitung di
   ringkasan — sehingga angka ringkasan selalu konsisten dengan daftar di
@@ -226,6 +279,12 @@ opsi, pemilik proyek memilih opsi A — "biar simpel"):
 ---
 
 ## 7. Data katalog yang di-seed
+
+> Catatan revisi (28 November 2026, mengikuti `2026-11-18-kantin-pos-skin-foto-design.md` §5):
+> `Yakult` menjadi **`Minuman Yogurt`** karena Yakult merek dagang. Harga,
+> kategori, dan stoknya tetap. Struk lama yang memuatnya ikut menampilkan
+> nama baru (diterima, §5.3 dokumen itu). Seeder juga mengisi nama berkas
+> foto: 21 item berfoto, Susu Kotak sengaja tanpa foto.
 
 Harga dalam rupiah, bilangan bulat. Daftar ini sudah disetujui sebagai
 isi seeder; builder boleh menyesuaikan ejaan/stok kecil-kecilan tapi
@@ -261,7 +320,7 @@ jumlah dan sebarannya dipertahankan.
 | Air Mineral | 3.000 | 50 |
 | Susu Kotak | 6.000 | 24 |
 | Kopi Susu | 8.000 | 18 |
-| Yakult | 4.000 | 30 |
+| Minuman Yogurt | 4.000 | 30 |
 
 Total 22 menu — cukup untuk mengisi beberapa baris grid di tablet dan
 untuk menunjukkan pemisahan tab, tanpa membuat seeder jadi tembok teks.

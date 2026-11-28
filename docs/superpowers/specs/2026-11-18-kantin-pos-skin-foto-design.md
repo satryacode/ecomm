@@ -1,7 +1,7 @@
 # Desain: Skin Baru, Tata Letak Tablet, dan Foto Menu (Kantin POS)
 
 **Tanggal:** 18 November 2026
-**Status:** menunggu persetujuan pemilik proyek
+**Status:** disetujui
 **Mengubah:** `docs/superpowers/specs/2026-11-14-kantin-pos-design.md` (spek induk). Dokumen ini hanya menjelaskan yang **berubah**. Apa pun yang tidak disebut di sini tetap berlaku seperti di spek induk.
 
 ---
