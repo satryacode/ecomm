@@ -1,12 +1,17 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../format.dart';
 import '../models/transaction.dart';
+import '../models/transaction_item.dart';
 import '../services/api_service.dart';
+import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/catalog_view_model.dart';
 import '../viewmodels/payment_view_model.dart';
+import 'widgets/app_shell.dart';
 
 /// Shows the QR for one pending sale. Selesai and Batal are the only ways out.
 class PaymentView extends StatefulWidget {
@@ -20,6 +25,32 @@ class PaymentView extends StatefulWidget {
 
 /// Which of the three buttons was pressed, so only that one shows a spinner.
 enum _Pressed { selesai, ubahPesanan, batal }
+
+const double _pagePadding = 24;
+const double _columnGap = 32;
+
+/// The width of the order and its buttons.
+const double _actionsWidth = 416;
+
+const double _qrPadding = 16;
+const double _smallestQr = 280;
+const double _largestQr = 520;
+
+/// The height taken by the page padding and by what surrounds the QR.
+const double _aroundQr = 180;
+
+/// The QR's side in the two-column layout: as large as the left column holds
+/// without making the page scroll, between [_smallestQr] and [_largestQr].
+double _wideQrSize(BoxConstraints body) {
+  final width =
+      body.maxWidth -
+      2 * _pagePadding -
+      _columnGap -
+      _actionsWidth -
+      2 * _qrPadding;
+  final height = body.maxHeight - _aroundQr;
+  return min(width, height).clamp(_smallestQr, _largestQr);
+}
 
 class _PaymentViewState extends State<PaymentView> {
   _Pressed? _pressed;
@@ -45,76 +76,118 @@ class _PaymentViewState extends State<PaymentView> {
     );
   }
 
+  /// The QR on the left, facing the student; the order and its buttons on the
+  /// right, for the cashier. Narrower than [minimumShellWidth] the two stack.
+  /// There is no too-narrow message here: these buttons are the only way off
+  /// the screen, so they are always built.
   Widget _buildBody(BuildContext context, PaymentViewModel payment) {
+    return LayoutBuilder(
+      builder: (context, body) {
+        final actions = _buildActions(context, payment);
+
+        return Center(
+          // Scrollable so a short window cannot clip the buttons. Center gives
+          // the scroll view loose constraints, so it stays centred when there
+          // is room and only scrolls when there is not.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(_pagePadding),
+            child: body.maxWidth >= minimumShellWidth
+                ? Row(
+                    children: [
+                      Expanded(child: _QrCode(size: _wideQrSize(body))),
+                      const SizedBox(width: _columnGap),
+                      SizedBox(width: _actionsWidth, child: actions),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      const _QrCode(size: _smallestQr),
+                      const SizedBox(height: _columnGap),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: _actionsWidth,
+                        ),
+                        child: actions,
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// What is being paid, then the three buttons.
+  Widget _buildActions(BuildContext context, PaymentViewModel payment) {
     final textTheme = Theme.of(context).textTheme;
     final busy = payment.isSubmitting;
+    final sale = payment.transaction;
 
-    return Center(
-      // Scrollable so a short window cannot clip the buttons. Center gives the
-      // scroll view loose constraints, so it still sizes to the content and
-      // stays centred when there is room, and only scrolls when there is not.
-      // Without this the third button pushed the column 4 pixels past the
-      // bottom on a 600px-tall screen - and a cashier cannot tap what is off
-      // the edge.
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // A very large total shrinks rather than breaking in two.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            formatRupiah(sale.total),
+            style: textTheme.displayLarge?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _OrderSummary(items: sale.items),
+        const SizedBox(height: 24),
+        // Selesai is the only filled button and sits on its own row above the
+        // other two. Three identical-looking buttons side by side on the
+        // screen where money changes hands is how a cashier taps "Selesai"
+        // when they meant "Batal".
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: AppColors.onAccent,
+            minimumSize: const Size.fromHeight(64),
+            textStyle: textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          onPressed: busy ? null : () => _complete(context),
+          child: busy && _pressed == _Pressed.selesai
+              ? const _Spinner()
+              : const Text('Selesai'),
+        ),
+        const SizedBox(height: 12),
+        Row(
           children: [
-            Text(
-              formatRupiah(payment.transaction.total),
-              style: textTheme.displayLarge,
-            ),
-            const SizedBox(height: 8),
-            Text('Minta siswa scan QR berikut', style: textTheme.titleMedium),
-            const SizedBox(height: 16),
-            Image.asset('assets/qr_dummy.png', width: 280),
-            const SizedBox(height: 8),
-            Text(
-              'QR contoh — nominal tidak ikut di dalam QR.',
-              style: textTheme.bodySmall?.copyWith(color: Colors.grey),
-            ),
-            const SizedBox(height: 24),
-            // Selesai is the only filled button and sits on its own row above
-            // the other two. Three identical-looking buttons side by side on
-            // the screen where money changes hands is how a cashier taps
-            // "Selesai" when they meant "Batal".
-            SizedBox(
-              width: 416,
-              child: FilledButton(
-                onPressed: busy ? null : () => _complete(context),
-                child: busy && _pressed == _Pressed.selesai
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: busy ? null : () => _changeOrder(context),
+                child: busy && _pressed == _Pressed.ubahPesanan
                     ? const _Spinner()
-                    : const Text('Selesai'),
+                    : const Text('Ubah pesanan'),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 200,
-                  child: OutlinedButton(
-                    onPressed: busy ? null : () => _changeOrder(context),
-                    child: busy && _pressed == _Pressed.ubahPesanan
-                        ? const _Spinner()
-                        : const Text('Ubah pesanan'),
-                  ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.danger,
+                  minimumSize: const Size.fromHeight(48),
                 ),
-                const SizedBox(width: 16),
-                SizedBox(
-                  width: 200,
-                  child: OutlinedButton(
-                    onPressed: busy ? null : () => _cancel(context),
-                    child: busy && _pressed == _Pressed.batal
-                        ? const _Spinner()
-                        : const Text('Batal'),
-                  ),
-                ),
-              ],
+                onPressed: busy ? null : () => _cancel(context),
+                child: busy && _pressed == _Pressed.batal
+                    ? const _Spinner()
+                    : const Text('Batal'),
+              ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -328,6 +401,109 @@ class _PaymentViewState extends State<PaymentView> {
     navigator.popUntil((route) => route.isFirst);
     auth.endSession();
     messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// The picture the student scans, with what to tell them.
+class _QrCode extends StatelessWidget {
+  const _QrCode({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Minta siswa scan QR berikut',
+          textAlign: TextAlign.center,
+          style: textTheme.titleMedium,
+        ),
+        const SizedBox(height: 16),
+        Card(
+          color: AppColors.card,
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(_qrPadding),
+            child: Image.asset(
+              'assets/qr_dummy.png',
+              width: size,
+              height: size,
+              // Without a fit the picture is never drawn above its own size.
+              fit: BoxFit.contain,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'QR contoh — nominal tidak ikut di dalam QR.',
+          textAlign: TextAlign.center,
+          style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+        ),
+      ],
+    );
+  }
+}
+
+/// The lines of the sale. A long order scrolls inside this box, so it never
+/// pushes the buttons down the page.
+class _OrderSummary extends StatelessWidget {
+  const _OrderSummary({required this.items});
+
+  final List<TransactionItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      color: AppColors.card,
+      margin: EdgeInsets.zero,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 176),
+        child: ListView.builder(
+          // The page around it scrolls too; this list keeps its own position.
+          primary: false,
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          itemCount: items.length,
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall,
+                        ),
+                        Text(
+                          '${item.quantity} × ${formatRupiah(item.price)}',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(formatRupiah(item.subtotal)),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
